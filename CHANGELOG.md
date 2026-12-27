@@ -5,6 +5,8 @@ moves them into a dated section and starts a fresh section for the next release.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-27
+
 - Copy skills into both `.agents/skills` and `.claude/skills` for projects
   without symlinks. User installs add the Claude Code copies when the
   user's `.claude` directory exists.
