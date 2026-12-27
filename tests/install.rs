@@ -63,12 +63,15 @@ fn reject_redirected_destinations_even_with_force() {
         let temp = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
         let link = temp.path().join(target);
-        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        let parent = link.parent().unwrap();
+        fs::create_dir_all(parent).unwrap();
+        // Pass only the leaf name so mklink cannot parse "/skills" as a switch.
         #[cfg(windows)]
         assert!(
             Command::new("cmd.exe")
+                .current_dir(parent)
                 .args(["/d", "/c", "mklink", "/J"])
-                .arg(&link)
+                .arg(link.file_name().unwrap())
                 .arg(outside.path())
                 .status()
                 .unwrap()
