@@ -4,14 +4,15 @@ use tempfile::TempDir;
 
 struct Stub;
 impl ModelBackend for Stub {
-    fn judge(&self, _: &Policy, images: [&[u8]; 2]) -> Result<Response, Error> {
+    fn judge(&self, request: Request) -> Result<Value, Error> {
+        let images = request.images;
         assert_ne!(images[0], images[1]);
-        Ok(Response {
+        Ok(json!(Response {
             criteria: vec![
                 decision("color", Verdict::Fail),
                 decision("shape", Verdict::Pass),
             ],
-        })
+        }))
     }
 }
 fn decision(id: &str, verdict: Verdict) -> Decision {
@@ -41,6 +42,16 @@ fn setup(confidential: bool) -> (TempDir, String) {
     RgbImage::new(512, 384)
         .save(dir.join("reference.png"))
         .unwrap();
+    let project = temp.path().join("project");
+    fs::create_dir(&project).unwrap();
+    registry::register(
+        temp.path(),
+        &dir.join("policy.yaml"),
+        &project,
+        false,
+        &Stub,
+    )
+    .unwrap();
     let candidate = temp.path().join("candidate.png");
     RgbImage::from_pixel(512, 384, image::Rgb([255, 0, 0]))
         .save(&candidate)
@@ -51,7 +62,8 @@ fn setup(confidential: bool) -> (TempDir, String) {
 #[test]
 fn feedback_filter_preserves_private_record_and_policy_hash() {
     let (dir, input) = setup(true);
-    let (code, public) = evaluate(dir.path(), "example", &input, &Stub).unwrap();
+    let (code, public) =
+        evaluate(dir.path(), "example", std::slice::from_ref(&input), &Stub).unwrap();
     assert_eq!(code, 0);
     assert_eq!(public["verdict"], "fail");
     assert!(public.get("criteria").is_none() && public.get("checks").is_none());
@@ -72,7 +84,7 @@ fn feedback_filter_preserves_private_record_and_policy_hash() {
         "private test phrase"
     );
     assert!(matches!(
-        evaluate(dir.path(), "example", &input, &Stub),
+        evaluate(dir.path(), "example", std::slice::from_ref(&input), &Stub),
         Err(Error::Budget)
     ));
 }
@@ -81,17 +93,23 @@ fn feedback_filter_preserves_private_record_and_policy_hash() {
 fn invalid_inputs_never_call_the_model() {
     let (dir, input) = setup(false);
     assert!(matches!(
-        evaluate(dir.path(), "../example", &input, &Stub),
+        evaluate(
+            dir.path(),
+            "../example",
+            std::slice::from_ref(&input),
+            &Stub
+        ),
         Err(Error::Args)
     ));
     assert!(matches!(
-        evaluate(dir.path(), "example", "reference=x", &Stub),
+        evaluate(dir.path(), "example", &["reference=x".into()], &Stub),
         Err(Error::Args)
     ));
     RgbImage::new(1, 1)
         .save(dir.path().join("candidate.png"))
         .unwrap();
-    let (code, result) = evaluate(dir.path(), "example", &input, &Stub).unwrap();
+    let (code, result) =
+        evaluate(dir.path(), "example", std::slice::from_ref(&input), &Stub).unwrap();
     assert_eq!(code, 0);
     assert_eq!(result["checks"], "fail");
     assert_eq!(result["violations"][0]["check"], "dimensions");
@@ -113,8 +131,8 @@ fn invalid_policy_and_tool_grants_rejected() {
         assert!(
             serde_yaml::from_str::<Policy>(&cfg)
                 .unwrap()
-                .pair()
-                .is_none()
+                .validate()
+                .is_err()
         );
     }
 }
@@ -170,7 +188,7 @@ fn image_checks_use_bytes_and_normalize_to_png() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("renamed.png");
     let policy: Policy = serde_yaml::from_str(include_str!("../examples/policy.yaml")).unwrap();
-    let [reference, mut candidate] = policy.inputs;
+    let [reference, mut candidate]: [policy::Input; 2] = policy.inputs.try_into().ok().unwrap();
     RgbImage::new(512, 384)
         .save_with_format(&path, image::ImageFormat::Jpeg)
         .unwrap();
@@ -199,12 +217,18 @@ fn image_checks_use_bytes_and_normalize_to_png() {
 fn backend_error_is_recorded_without_a_verdict() {
     struct BadResponse;
     impl ModelBackend for BadResponse {
-        fn judge(&self, _: &Policy, _: [&[u8]; 2]) -> Result<Response, Error> {
-            Ok(Response { criteria: vec![] })
+        fn judge(&self, _: Request) -> Result<Value, Error> {
+            Ok(json!(Response { criteria: vec![] }))
         }
     }
     let (dir, input) = setup(true);
-    let (status, result) = evaluate(dir.path(), "example", &input, &BadResponse).unwrap();
+    let (status, result) = evaluate(
+        dir.path(),
+        "example",
+        std::slice::from_ref(&input),
+        &BadResponse,
+    )
+    .unwrap();
     assert_eq!(status, 4);
     assert_eq!(result["error"]["code"], "invalid_response");
     assert!(result.get("verdict").is_none());
@@ -219,4 +243,51 @@ fn backend_error_is_recorded_without_a_verdict() {
         .join("record.json");
     let record: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     assert_eq!(record["result"]["error"], result["error"]);
+}
+
+#[test]
+fn multi_file_binding_is_order_independent_and_scoped() {
+    let (dir, input) = setup(false);
+    let source = dir.path().join("policies/example/policy.yaml");
+    let policy=fs::read_to_string(&source).unwrap()
+        .replace("model:\n","  - id: alternate\n    source: {type: direct}\n    checks: {formats: [png], max_bytes: 1048576, width: 512, height: 384, alpha: opaque}\nmodel:\n")
+        .replace("id: shape\n    inputs: [reference, candidate]","id: shape\n    inputs: [reference, alternate]");
+    fs::write(&source, policy).unwrap();
+    let project = dir.path().join("project");
+    assert!(matches!(
+        registry::register(dir.path(), &source, &project, false, &Stub),
+        Err(Error::Conflict)
+    ));
+    registry::register(dir.path(), &source, &project, true, &Stub).unwrap();
+    let alt = format!(
+        "alternate={}",
+        dir.path().join("policies/example/reference.png").display()
+    );
+    struct Ordered;
+    impl ModelBackend for Ordered {
+        fn judge(&self, r: Request) -> Result<Value, Error> {
+            assert_eq!(r.images.len(), 3);
+            assert_eq!(r.images[0], r.images[2]);
+            assert_ne!(r.images[0], r.images[1]);
+            assert!(r.prompt.contains(r#""inputs":["reference","alternate"]"#));
+            assert!(!r.prompt.contains("candidate.png"));
+            Stub.judge(r)
+        }
+    }
+    for args in [
+        vec![input.clone()],
+        vec![input.clone(), input.clone()],
+        vec![input.clone(), alt.clone(), "extra=x".into()],
+    ] {
+        assert!(matches!(
+            evaluate(dir.path(), "example", &args, &Ordered),
+            Err(Error::Args)
+        ));
+    }
+    assert_eq!(
+        evaluate(dir.path(), "example", &[alt, input], &Ordered)
+            .unwrap()
+            .0,
+        0
+    );
 }

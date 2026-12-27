@@ -1,7 +1,7 @@
 # Judge
 
-Judge evaluates a candidate image against a reference and a YAML rubric.
-This is the first prototype in the [roadmap](roadmap.md). The [spec](spec.md)
+Judge evaluates a candidate image against named references and a YAML rubric.
+Follow progress in the [roadmap](roadmap.md). The [spec](spec.md)
 describes the intended release.
 
 ## Try it
@@ -20,6 +20,7 @@ sends the two normalized images and rubric to Codex using your subscription.
 ```sh
 cargo build --locked
 export JUDGE_HOME="$(cargo run --locked --quiet --example setup)"
+target/debug/judge policy register --file "$JUDGE_HOME/policies/example/policy.yaml" --project "$PWD"
 target/debug/judge evaluate --policy example --input "candidate=$JUDGE_HOME/screenshot.png"
 target/debug/judge evaluate --policy example --input "candidate=$JUDGE_HOME/match.png"
 ```
@@ -31,11 +32,18 @@ policy or budget errors, and operational failures respectively.
 
 ## Policy and evidence
 
-Judge reads `$JUDGE_HOME/policies/<id>/policy.yaml`. The default home is
-`~/.judge`. The [example template](examples/policy.yaml) shows the supported
-fields. Setup replaces `EVIDENCE_PATH` with an absolute path. Use one relative
-policy reference and one named direct input. Each criterion must cover both.
-Policies requesting tools are rejected. Only use policies from trusted owners.
+Registration installs a snapshot in `$JUDGE_HOME` (default `~/.judge`).
+Use only trusted policy bundles. Registering authorizes the model provider
+to receive the rubric and normalized inputs. Use `--replace` for intentional
+changes. Each ID selects one project per OS account. Keep Judge state and
+the absolute evidence directory outside that project.
+
+The [example template](examples/policy.yaml) uses an absolute evidence path
+supplied by setup. Repeat `--input NAME=PATH` for each direct input. Every
+criterion lists its input IDs, including at least one candidate. The model
+receives the images in policy order and instructions to use only the listed
+inputs per criterion. All share one model context. The adapter limits the
+expanded comparison to 20 images. Tool grants are currently rejected.
 
 The example stores records under
 `$JUDGE_HOME/evidence/<policy_version>/<run_id>/`. Each directory reserves

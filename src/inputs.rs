@@ -23,7 +23,14 @@ pub fn snapshot(path: &Path, checks: &Checks) -> Result<Snapshot, &'static str> 
     if bytes.len() as u64 > checks.max_bytes {
         return Err("max_bytes");
     }
-    let format = image::guess_format(&bytes).map_err(|_| "format")?;
+    normalize(&bytes, checks)
+}
+
+pub fn normalize(bytes: &[u8], checks: &Checks) -> Result<Snapshot, &'static str> {
+    if bytes.len() as u64 > checks.max_bytes {
+        return Err("max_bytes");
+    }
+    let format = image::guess_format(bytes).map_err(|_| "format")?;
     let name = match format {
         ImageFormat::Png => "png",
         ImageFormat::Jpeg => "jpeg",
@@ -34,13 +41,13 @@ pub fn snapshot(path: &Path, checks: &Checks) -> Result<Snapshot, &'static str> 
     }
     if format == ImageFormat::Png {
         let decoder =
-            image::codecs::png::PngDecoder::new(Cursor::new(&bytes)).map_err(|_| "decode")?;
+            image::codecs::png::PngDecoder::new(Cursor::new(bytes)).map_err(|_| "decode")?;
         if decoder.is_apng().map_err(|_| "decode")? {
             return Err("animation");
         }
     }
 
-    let reader = ImageReader::with_format(Cursor::new(&bytes), format);
+    let reader = ImageReader::with_format(Cursor::new(bytes), format);
     let mut decoder = reader.into_decoder().map_err(|_| "decode")?;
     let (w, h) = decoder.dimensions();
     let expected = (checks.width, checks.height);
@@ -65,7 +72,7 @@ pub fn snapshot(path: &Path, checks: &Checks) -> Result<Snapshot, &'static str> 
         .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
         .map_err(|_| "decode")?;
     Ok(Snapshot {
-        original_hash: crate::hash(&bytes),
+        original_hash: crate::hash(bytes),
         png,
     })
 }

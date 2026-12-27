@@ -1,6 +1,9 @@
 mod codex;
+mod engine;
 mod inputs;
 mod policy;
+mod registry;
+use engine::evaluate;
 
 use clap::Parser;
 use policy::{Feedback, Policy, Source};
@@ -8,8 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    env, fs,
-    io::{self, Write},
+    env, fs, io,
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -17,12 +19,27 @@ use std::{
 #[derive(Parser)]
 #[command(version, about)]
 enum Cli {
-    /// Evaluate a single direct candidate against a registered reference.
+    /// Register a policy and its project assignment.
+    #[command(subcommand)]
+    Policy(PolicyCmd),
+    /// Evaluate all named files against the assigned policy.
     Evaluate {
         #[arg(long)]
         policy: String,
         #[arg(long, value_name = "NAME=PATH")]
-        input: String,
+        input: Vec<String>,
+    },
+}
+
+#[derive(clap::Subcommand)]
+enum PolicyCmd {
+    Register {
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long)]
+        project: PathBuf,
+        #[arg(long)]
+        replace: bool,
     },
 }
 
@@ -31,6 +48,7 @@ enum Error {
     Args,
     Policy,
     Budget,
+    Conflict,
     Auth,
     Unsupported,
     Input,
@@ -52,12 +70,17 @@ impl Error {
             Self::Args => (
                 2,
                 "invalid_request",
-                "Expected judge evaluate --policy ID --input NAME=PATH.",
+                "Invalid command or input selection. See judge --help.",
             ),
             Self::Policy => (
                 3,
                 "invalid_policy",
                 "The policy or reference is missing, invalid or unsupported.",
+            ),
+            Self::Conflict => (
+                3,
+                "assignment_conflict",
+                "A different assignment exists. Owners may register with --replace.",
             ),
             Self::Budget => (
                 3,
@@ -148,8 +171,17 @@ impl Response {
     }
 }
 
+struct Request<'a> {
+    policy: &'a Policy,
+    images: Vec<&'a [u8]>,
+    schema: Value,
+    prompt: String,
+}
 trait ModelBackend {
-    fn judge(&self, policy: &Policy, images: [&[u8]; 2]) -> Result<Response, Error>;
+    fn validate(&self, _: &Policy) -> Result<(), Error> {
+        Ok(())
+    }
+    fn judge(&self, request: Request<'_>) -> Result<Value, Error>;
 }
 
 // Exclusive directory creation reserves a slot even across concurrent CLI processes.
@@ -169,113 +201,21 @@ fn reserve(dir: &Path, max_runs: u32) -> Result<PathBuf, Error> {
     Err(Error::Budget)
 }
 
-fn evaluate(
-    dir: &Path,
-    id: &str,
-    input: &str,
-    backend: &impl ModelBackend,
-) -> Result<(u8, Value), Error> {
-    if !policy::valid_id(id) {
-        return Err(Error::Args);
-    }
-    let base = dir
-        .join("policies")
-        .join(id)
-        .canonicalize()
-        .map_err(|_| Error::Policy)?;
-    let raw = fs::read(base.join("policy.yaml")).map_err(|_| Error::Policy)?;
-    let policy: Policy = serde_yaml::from_slice(&raw).map_err(|_| Error::Policy)?;
-    if policy.id != id {
-        return Err(Error::Policy);
-    }
-    let (reference, direct) = policy.pair().ok_or(Error::Policy)?;
-    let (name, path) = input.split_once('=').ok_or(Error::Args)?;
-    if name != direct.id || path.is_empty() {
-        return Err(Error::Args);
-    }
-    let Source::Policy { path: relative } = &reference.source else {
-        return Err(Error::Policy);
-    };
-    let target = base
-        .join(relative)
-        .canonicalize()
-        .map_err(|_| Error::Policy)?;
-    if relative.is_absolute() || !target.starts_with(&base) {
-        return Err(Error::Policy);
-    }
-    let target = inputs::snapshot(&target, &reference.checks).map_err(|_| Error::Policy)?;
-    let digest = hash(&raw);
-    let version = hash(format!("{digest}{}", target.original_hash).as_bytes());
-    let run = reserve(&policy.evidence.directory.join(&version), policy.max_runs)?;
-    let mut record = json!({"schema_version":1,"policy":id,"policy_version":version,
-        "run_id":run.file_name().unwrap().to_string_lossy(),"operation":"evaluate"});
-    let mut evidence = json!({"policy_sha256":digest,"model":policy.model,
-        "reference":{"id":reference.id,"sha256":target.original_hash,"normalized_sha256":hash(&target.png)},
-        "model_called":false});
-    let result = (|| -> Result<(), Error> {
-        fs::write(run.join("policy.yaml"), &raw)?;
-        fs::write(run.join("reference.png"), &target.png)?;
-        let candidate = match inputs::snapshot(Path::new(path), &direct.checks) {
-            Ok(c) => c,
-            Err("unavailable") => return Err(Error::Input),
-            Err(check) => {
-                record["checks"] = json!("fail");
-                record["verdict"] = json!("fail");
-                record["violations"] = json!([{"input":direct.id,"check":check}]);
-                return Ok(());
-            }
-        };
-        fs::write(run.join("candidate.png"), &candidate.png)?;
-        evidence["candidate"] = json!({"id":direct.id,"sha256":candidate.original_hash,"normalized_sha256":hash(&candidate.png)});
-        record["checks"] = json!("pass");
-        evidence["model_called"] = json!(true);
-        evidence["codex_version"] = json!(codex::VERSION);
-        let response = backend.judge(&policy, [&target.png, &candidate.png])?;
-        record["verdict"] = json!(response.verdict(&policy)?);
-        record["criteria"] = json!(response.criteria);
-        Ok(())
-    })();
-    let (exit, mut public) = match result {
-        Ok(()) => (0, record.clone()),
-        Err(error) => {
-            let (exit, mut envelope) = error.response();
-            record["error"] = envelope["error"].clone();
-            envelope["run_id"] = record["run_id"].clone();
-            (exit, envelope)
-        }
-    };
-    evidence["result"] = record;
-    let mut staged = tempfile::NamedTempFile::new_in(&run)?;
-    staged.write_all(evidence.to_string().as_bytes())?;
-    staged.as_file().sync_all()?;
-    staged
-        .persist_noclobber(run.join("record.json"))
-        .map_err(|_| Error::Storage)?;
-    if policy.feedback == Feedback::VerdictOnly {
-        public.as_object_mut().unwrap().retain(|key, _| {
-            matches!(
-                key.as_str(),
-                "schema_version"
-                    | "policy"
-                    | "policy_version"
-                    | "operation"
-                    | "run_id"
-                    | "verdict"
-                    | "error"
-            )
-        });
-    }
-    Ok((exit, public))
-}
-
 fn main() -> ExitCode {
     let result = match Cli::try_parse() {
-        Ok(Cli::Evaluate { policy, input }) => {
+        Ok(command) => {
             let home = env::var_os("JUDGE_HOME")
                 .map(PathBuf::from)
                 .or_else(|| env::home_dir().map(|p| p.join(".judge")));
-            home.ok_or(Error::Policy)
-                .and_then(|dir| evaluate(&dir, &policy, &input, &codex::Codex))
+            home.ok_or(Error::Policy).and_then(|dir| match command {
+                Cli::Evaluate { policy, input } => evaluate(&dir, &policy, &input, &codex::Codex),
+                Cli::Policy(PolicyCmd::Register {
+                    file,
+                    project,
+                    replace,
+                }) => registry::register(&dir, &file, &project, replace, &codex::Codex)
+                    .map(|v| (0, v)),
+            })
         }
         Err(e) if !e.use_stderr() => {
             let _ = e.print();

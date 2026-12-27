@@ -15,4 +15,5 @@ serde_yaml = "0.9"
 sha2 = "0.10"
 tempfile = "3"
 toml = "0.9"
-nix = { version = "0.31", features = ["signal"] }
+nix = { version = "0.31", features = ["signal", "fs", "user"] }
+getrandom = "0.4"
