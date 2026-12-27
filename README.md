@@ -15,9 +15,9 @@ when comparing two saved revisions.
 
 ## Why use Judge?
 
-- **Set the standard once.** Register a policy with an approved screenshot,
-  a performance budget or other reference files. Every revision gets the
-  same criteria, even when a different agent takes over.
+- **Set the standard once.** Register a [policy](examples/render-quality.yaml)
+  with an approved screenshot, a performance budget or other reference files.
+  Every revision gets the same criteria, even when a different agent takes over.
 - **Choose what the agent sees.** Publish a reference or a short explanation
   of a criterion while keeping the detailed grading rule private.
 - **Make it harder for an agent to sway the verdict.** The agent can submit
@@ -33,63 +33,61 @@ when comparing two saved revisions.
 
 ## Quick demo with agent skills
 
-Suppose an agent writes a performance report for a game. You want it to
-check its claims against the [profiler data](examples/profile.json) and
-fix any mistakes before handing you the report.
+At full health, the game’s HUD looks fine. When health drops to 8%, the
+bar shrinks and cuts off the counter. Give an agent the job of fixing it
+and let Judge decide when the fix is ready.
 
-Here’s the workflow using the files in this repository. To run it yourself,
-[install Judge and its skills](#install) first.
+| Before | After |
+| --- | --- |
+| ![The full bar shows 100 / 100, but the critical bar shows only 8.](doc/images/health-before.png) | ![The same short red bar now shows the entire 8 / 100 counter.](doc/images/health-after.png) |
+
+To try it, [install Judge and its skills](#install) and open this repository
+in an agent that can take browser screenshots. The [HUD](examples/health-bar.html)
+is a single HTML file you can open directly in a browser.
 
 ### Build a policy with an agent
 
-From the repository root, ask the agent to adapt the [sample policy](examples/frame-report.yaml).
+From the repository root, ask the agent to define what a player should see.
 
 ```text
-$judge-policy Adapt examples/frame-report.yaml to check a game performance
-report for accurate timings, the costliest GPU pass and a useful next test.
-Keep the frame-report ID and input names. Publish the budget and a
-short explanation of each check. Keep the detailed accuracy rule private.
+$judge-policy Draft a policy called health-bar with one direct input
+named hud, an opaque 512×256 PNG. Use Codex CLI and enable observations.
 
-Save it as ../bridge-review/policy.yaml with examples/budget.json copied
-beside it. Set an absolute evidence path outside the project. Show me
-the draft and leave registration to me.
+Check both states in the same screenshot. FULL must show 100 / 100 on
+a full green bar. CRITICAL must show 8 / 100 on a bar with only 8% red
+fill. Both counters must be fully readable. Publish the expected states
+and keep the detailed rejection rules private.
+
+Save the draft as ../hud-review/policy.yaml with an absolute evidence
+path outside the project. Show me the draft and leave registration to me.
 ```
 
-Review the rules, provider and evidence location. Register the policy once
-so every attempt uses the same rules and [budget](examples/budget.json).
+Review the criteria, provider and evidence location, then register the
+policy once so every attempt uses the same rules.
 
 ```sh
-judge policy register --file ../bridge-review/policy.yaml --project "$PWD"
+judge policy register --file ../hud-review/policy.yaml --project "$PWD"
 ```
 
-### Improve a report until Judge passes it
+### Fix the HUD until Judge passes it
 
-In a fresh session with the same checkout and registry, give the agent a
-deliberately flawed draft. The submission skill uses `judge policy describe`
-to find the required inputs and [public guidance](doc/POLICIES.md#control-what-agents-can-see)
-without calling a model.
+Start a fresh agent session in the same checkout with the same registry.
+The submission skill uses `judge policy describe` to read the required
+inputs and [public criteria](doc/POLICIES.md#control-what-agents-can-see).
 
 ```text
-$judge-submit Use the frame-report policy to review bridge-report.md.
-Start with "The bridge scene is within budget. Water is probably the
-bottleneck." Read the published budget with --reference budget.
+$judge-submit Use the health-bar policy. Copy examples/health-bar.html
+to hud.html and open it in a browser. Capture the 512×256 viewport at
+1× scale as hud.png and submit hud=./hud.png before making any changes.
 
-Submit profile=./examples/profile.json and summary=./bridge-report.md.
-On fail, check the feedback against the data, edit only the report and
-resubmit. Stop on pass and return the accepted report and run ID.
+On fail, use the feedback to fix hud.html. Keep the health values and
+fill widths unchanged. Reload the page, take a fresh screenshot and
+resubmit. Never edit the screenshot.
 
-Allow five evaluations total. On an error, an inconclusive verdict or
-five failed attempts, stop and explain what remains unresolved.
+On pass, return the fixed HTML, screenshot and run ID. Allow five
+evaluations total. On an error, an inconclusive verdict or five failed
+attempts, stop and explain what remains unresolved.
 ```
-
-A [corrected report](examples/summary.md) could read like this.
-
-> The bridge scene’s p95 frame time is 22.4 ms, over the 16.67 ms budget.
-> Shadows are the most expensive GPU pass at 9.2 ms. Try fewer shadow
-> cascades and measure the difference.
-
-**The report can pass even when the game misses its budget.** The policy
-grades the accuracy of the analysis.
 
 ## Install
 
@@ -184,8 +182,9 @@ remains verifiable.
 
 ## Try it
 
-You can run the same review directly from the command line without an agent.
-These examples use Codex CLI by default.
+You can also use Judge directly from the command line. This example checks
+a game performance report against profiler data and a frame-time budget.
+It uses Codex CLI by default.
 
 ### Set up a temporary registry
 
@@ -210,11 +209,12 @@ $JUDGE_HOME = $env:JUDGE_HOME
 The remaining commands work in both shells. If you want another provider,
 [change the model block](doc/PROVIDERS.md#change-an-example) before registration.
 
-### Run the performance review yourself
+### Check a performance report
 
 Register the [report policy](examples/frame-report.yaml), inspect what the
-agent can see, then submit the profiler data and corrected report. Judge
-supplies the registered frame-time budget.
+agent can see, then submit the [profiler data](examples/profile.json) and
+[sample report](examples/summary.md). Judge supplies the registered
+[frame-time budget](examples/budget.json).
 
 Add **`--pretty`** before or after a command for a terminal report. The
 policy view separates the files you submit from the references Judge supplies.
@@ -228,8 +228,9 @@ judge evaluate --policy frame-report --input "profile=$JUDGE_HOME/profile.json" 
 ### Read the result
 
 The verdict comes first. When the policy allows feedback, each criterion
-has its own observation. For example, the flawed draft in the agent demo
-could produce this report.
+has its own observation. For example, if you change the report to claim
+the scene is within budget and blame water for the slowdown, you might see
+this feedback.
 
 ```text
 ✗ FAIL  ·  frame-report
@@ -315,34 +316,6 @@ judge evaluate --policy states --input "idle=$JUDGE_HOME/match.png" --input "ale
 ```
 
 </details>
-
-## Catch a rendering regression
-
-The [render quality policy](examples/render-quality.yaml) checks the scene
-in the banner. It should flag the missing stone texture on the bridge while
-allowing small changes in water ripples and moving leaves.
-
-To use it in your game, start a fresh terminal in the game project root so
-the policy stays in your usual registry.
-
-Copy the policy to `../render-policy/render-quality.yaml` and save an approved
-frame beside it as `approved.png`. Replace `EVIDENCE_PATH` with a private absolute
-directory outside the project. The template expects opaque 1920×1080 PNGs.
-
-```sh
-judge policy register --file ../render-policy/render-quality.yaml --project "$PWD" --pretty
-```
-
-For each new build, capture the same camera angle, time of day and graphics
-preset. The agent submits only the new frame.
-
-```sh
-judge evaluate --policy render-quality --input frame=./captures/bridge.png --pretty
-```
-
-Read the verdict and the observations for materials, geometry and lighting.
-See the [policy guide](doc/POLICIES.md) for trusted capture, feedback options
-and [combining a screenshot with a report](doc/POLICIES.md#text-and-json-files).
 
 ## Privacy and limitations
 
