@@ -27,7 +27,7 @@ pub fn anthropic_content(request: &Request<'_>) -> Vec<Value> {
     let mut parts: Vec<_> = request.images.iter().map(|png|
         json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":STANDARD.encode(png)}})
     ).collect();
-    parts.push(json!({"type":"text","text":request.prompt}));
+    parts.push(json!({"type":"text","text":request.user_input}));
     parts
 }
 
@@ -40,9 +40,10 @@ impl Call {
                 let mut parts: Vec<_> = r.images.iter().map(|png| json!({
                     "type":"input_image","image_url":format!("data:image/png;base64,{}",STANDARD.encode(png)), "detail":"high"
                 })).collect();
-                parts.push(json!({"type":"input_text","text":r.prompt}));
+                parts.push(json!({"type":"input_text","text":r.user_input}));
                 let mut body = json!({
                     "model":m.name, "store":false,
+                    "instructions":r.instructions,
                     "input":[{"role":"user","content":parts}],
                     "text":{"format":{"type":"json_schema","name":"judgement","strict":true,"schema":r.schema}}
                 });
@@ -54,6 +55,7 @@ impl Call {
             Backend::AnthropicApi => {
                 let mut body = json!({
                     "model":m.name,"max_tokens":8192,
+                    "system":r.instructions,
                     "messages":[{"role":"user","content":anthropic_content(r)}],
                     "output_config":{"format":{"type":"json_schema","schema":r.schema}}
                 });
@@ -66,8 +68,9 @@ impl Call {
                 let mut parts: Vec<_> = r.images.iter().map(|png|
                     json!({"inlineData":{"mimeType":"image/png","data":STANDARD.encode(png)}})
                 ).collect();
-                parts.push(json!({"text":r.prompt}));
+                parts.push(json!({"text":r.user_input}));
                 let mut body = json!({
+                    "systemInstruction":{"parts":[{"text":r.instructions}]},
                     "contents":[{"role":"user","parts":parts}],
                     "generationConfig":{"responseMimeType":"application/json","responseJsonSchema":r.schema}
                 });

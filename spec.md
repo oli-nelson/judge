@@ -394,6 +394,15 @@ a live request. Never select another provider on failure.
 
 ### Common request handling
 
+Separate trusted instructions from untrusted evidence before invoking any
+backend. For both operations, put Judge's role, task, prompt injection
+defenses, effective grading rules and approved skill text in the provider's
+system or developer channel. Send input labels, documents and attachments
+as user content, including references and captures. Use native schema
+constraints where available. Otherwise include the schema with the trusted
+instructions. Keep rubric text out of CLI arguments. Do not retry with a
+combined user prompt.
+
 Authorize the caller and verify the pinned policy before using its settings.
 Validate arguments and comparison IDs before reserving a run. Create a durable
 `pending` record in the local registry before doing capture or model work
@@ -704,6 +713,9 @@ disagreements before choosing a model or setting release thresholds.
 - Inspect a captured model request using a fixture with instructions in its
   filename, metadata and visible pixels. Only the pixels reach the model,
   and the evaluator explicitly directs it to ignore instructions in them.
+- Verify that embedded instructions in submitted documents stay in user
+  content, and private rules and skill text stay in the instruction channel
+  for evaluations and comparisons.
 - Swap the internal A/B assignment with distinct observations. Verify both
   observations and the winner still map to the correct public run IDs.
   Cover inconclusive results, all ties and the identical-input explanation.

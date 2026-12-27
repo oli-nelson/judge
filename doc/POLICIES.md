@@ -193,14 +193,13 @@ judge policy register --file ../judge-policies/settings/policy.yaml --project "$
 
 An ID selects one project at a time in a registry. Use distinct IDs to keep
 different projects active. The version covers the YAML bytes, assets and
-evaluation code. After updating Judge, re-register trusted policies if their
-installed manifests no longer match. Compare runs before replacing an assignment.
+evaluation code. The new [instruction handling](PROVIDERS.md#instruction-handling)
+changes the evaluator fingerprint. Compare any old runs you need before
+upgrading. After upgrading, review trusted policies and register them again
+with `--replace`. Previously saved evidence remains verifiable.
 
-Judge no longer limits evaluations or comparisons. Existing policies with
-`max_runs` still load, even if they reached the old limit. Judge ignores
-the field. No re-registration or evidence cleanup is needed for this change.
-Omit it from new policies. Removing it from an existing YAML file changes
-the version hash, so wait until your next planned policy update.
+Judge no longer limits evaluations or comparisons. It accepts and ignores
+`max_runs` in older YAML files. Omit it from new policies.
 
 ## Text and JSON files
 
@@ -319,8 +318,10 @@ For a nonconfidential Codex policy, an owner can grant specific capabilities und
 Before registration, put self-contained skill text at
 `$JUDGE_HOME/capabilities/skills/layout/SKILL.md` and a single HTTPS endpoint
 at `$JUDGE_HOME/capabilities/mcp/docs.url`. Omit credentials, port, query
-and fragment. Judge inserts the skill text into the prompt. No skill scripts
-are loaded. Approve only servers that may receive model data.
+and fragment. Judge includes skill text alongside the rubric in the
+[system or developer instructions](PROVIDERS.md#instruction-handling).
+Review it as carefully as the grading rules. No skill scripts are loaded.
+Approve only servers that may receive model data.
 
 ## Evidence and comparisons
 

@@ -274,7 +274,8 @@ struct Request<'a> {
     assets: &'a std::collections::BTreeMap<String, Vec<u8>>,
     images: Vec<&'a [u8]>,
     schema: Value,
-    prompt: String,
+    instructions: String,
+    user_input: String,
 }
 trait ModelBackend {
     fn validate(&self, _: &Policy) -> Result<(), Error> {

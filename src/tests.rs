@@ -279,8 +279,11 @@ fn multi_file_binding_is_order_independent_and_scoped() {
             assert_eq!(r.images.len(), 3);
             assert_eq!(r.images[0], r.images[2]);
             assert_ne!(r.images[0], r.images[1]);
-            assert!(r.prompt.contains(r#""inputs":["reference","alternate"]"#));
-            assert!(!r.prompt.contains("candidate.png"));
+            assert!(
+                r.instructions
+                    .contains(r#""inputs":["reference","alternate"]"#)
+            );
+            assert!(!r.user_input.contains("candidate.png"));
             Stub.judge(r)
         }
     }
@@ -398,7 +401,8 @@ fn compare_saved_candidates_and_detect_corrupt_dependencies() {
                 return Stub.judge(r);
             }
             assert_eq!(r.images.len(), 3);
-            assert!(!r.prompt.contains("run_"));
+            assert!(!r.user_input.contains("run_"));
+            assert!(!r.instructions.contains("run_"));
             let red = image::load_from_memory(r.images[1])
                 .unwrap()
                 .to_rgb8()

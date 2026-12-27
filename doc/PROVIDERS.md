@@ -22,6 +22,30 @@ separate PNG attachments in policy order. Choose a vision model for any
 policy with images. Text-only policies need a model that supports the
 backend's response format and the full prompt size.
 
+## Instruction handling
+
+For both evaluation and comparison, Judge sends the task, grading criteria,
+rules for handling untrusted content and any approved skill text through
+the provider's system or developer instruction channel. The user message
+carries input IDs, roles, comparison sides, document contents and image
+attachments. Reference files are evidence too. Their contents never become
+grading instructions.
+
+| Backend | Instruction channel |
+| --- | --- |
+| Codex CLI | [`model_instructions_file`](https://developers.openai.com/codex/config-reference/) |
+| Claude Code | [`--system-prompt-file`](https://code.claude.com/docs/en/cli-reference) |
+| Gemini CLI | [`GEMINI_SYSTEM_MD`](https://geminicli.com/docs/cli/system-prompt/) |
+| OpenAI Responses | [`instructions`](https://developers.openai.com/api/docs/guides/prompt-engineering/) |
+| Anthropic Messages | [`system`](https://platform.claude.com/docs/en/build-with-claude/working-with-messages) |
+| Google Gemini | [`systemInstruction`](https://ai.google.dev/api/generate-content) |
+
+Use CLI versions that support the listed options. Judge stages the instructions
+in a temporary file with read-only sandbox access. Only the file path goes in
+the command arguments or environment. Judge never retries with a combined
+user prompt. Separating instructions cannot guarantee a model will ignore
+every attempt to influence the verdict.
+
 ## Change an example
 
 Run the [demo setup](../README.md#try-it) and edit the **generated**
@@ -126,7 +150,7 @@ The rest of the installed package and its dependencies remain trusted.
   it as `CLAUDE_CODE_OAUTH_TOKEN` through your secret manager. Use a
   [Claude Code version](https://code.claude.com/docs/en/cli-reference) with
   `--restricted`, streaming JSON input/output and `--no-session-persistence`.
-  Judge supplies the prompt and any images through stdin and disables built-in tools.
+  Judge supplies the evidence through stdin and disables built-in tools.
 - **Gemini CLI** uses `GOOGLE_CLOUD_ACCESS_TOKEN` if set. Otherwise it grants
   read access to a file-backed [Google login](https://geminicli.com/docs/get-started/authentication/)
   at `~/.gemini/oauth_creds.json`. Keychain-only logins require an access token.

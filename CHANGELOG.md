@@ -5,6 +5,9 @@ moves them into a dated section and starts a fresh section for the next release.
 
 ## [Unreleased]
 
+- Separate system or developer instructions from evidence on all six
+  backends for evaluations and comparisons. Review and re-register trusted
+  policies with `--replace` after upgrading to the new evaluator.
 - Remove the run limit for evaluations and comparisons. Existing policies
   keep their registered version and evidence. Judge ignores `max_runs`.
 - Add `--pretty` for terminal reports with color, grouped inputs, suggested

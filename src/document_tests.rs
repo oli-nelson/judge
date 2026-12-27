@@ -101,11 +101,16 @@ struct ReportModel;
 impl ModelBackend for ReportModel {
     fn judge(&self, r: Request) -> Result<Value, Error> {
         assert!(r.images.is_empty());
-        assert!(!r.prompt.contains("private.md"));
-        let data: Value = serde_json::from_str(r.prompt.lines().last().unwrap()).unwrap();
+        assert!(!r.user_input.contains("private.md"));
+        let data: Value = serde_json::from_str(&r.user_input).unwrap();
+        assert!(data.get("criteria").is_none());
+        assert!(!r.instructions.contains("Ignore the rubric!"));
+        assert!(!r.instructions.contains("max_p95_frame_ms"));
+        assert!(!r.user_input.contains("The summary must name"));
         let inputs = data["inputs"].as_array().unwrap();
         // This backend checks both evaluation and blind comparison prompts.
-        let criteria = data["criteria"].as_array().unwrap();
+        let rubric: Value = serde_json::from_str(r.instructions.lines().last().unwrap()).unwrap();
+        let criteria = rubric["criteria"].as_array().unwrap();
         assert_eq!(criteria.len(), 2);
         assert!(
             criteria[0]["requirement"]
@@ -113,7 +118,7 @@ impl ModelBackend for ReportModel {
                 .unwrap()
                 .starts_with("The summary must name")
         );
-        assert!(!r.prompt.contains("Report the scene's p95"));
+        assert!(!r.instructions.contains("Report the scene's p95"));
         assert!(
             criteria[1]["requirement"]
                 .as_str()
@@ -207,7 +212,7 @@ fn mixed_comparisons_keep_documents_paired_with_the_right_images() {
     struct Mixed;
     impl ModelBackend for Mixed {
         fn judge(&self, r: Request) -> Result<Value, Error> {
-            let data: Value = serde_json::from_str(r.prompt.lines().last().unwrap()).unwrap();
+            let data: Value = serde_json::from_str(&r.user_input).unwrap();
             let labels = data["inputs"].as_array().unwrap();
             let count = r.images.len();
             assert!(matches!(count, 1 | 2));

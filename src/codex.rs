@@ -159,6 +159,24 @@ pub fn sandbox(home: &Path, inputs: &Path) -> Result<Command, Error> {
     Ok(cmd)
 }
 
+fn configure_prompts(
+    cmd: &mut Command,
+    inputs: &Path,
+    instructions: &str,
+    user_input: &str,
+) -> Result<(), Error> {
+    // The sandbox grants read-only access. Only the path appears in argv.
+    let path = inputs.join("instructions.md");
+    fs::write(&path, instructions)?;
+    let path = path.to_str().ok_or(Error::Unsupported)?;
+    cmd.arg("-c")
+        .arg(format!("model_instructions_file={}", json!(path)));
+    let prompt = inputs.join("prompt");
+    fs::write(&prompt, user_input)?;
+    cmd.arg("-").stdin(fs::File::open(prompt)?);
+    Ok(())
+}
+
 impl ModelBackend for Codex {
     fn validate(&self, _: &Policy) -> Result<(), Error> {
         if !Path::new(BINARY).is_file() {
@@ -188,16 +206,6 @@ impl ModelBackend for Codex {
             domains[endpoint(url)?] = json!("allow");
             servers.push(format!("mcp_servers.{name}.url={}", json!(url)));
         }
-        let mut prompt = String::new();
-        for name in &caps.skills {
-            let text = std::str::from_utf8(&request.assets[&format!("skill.{name}")])
-                .map_err(|_| Error::Integrity)?;
-            prompt.push_str(&format!("Owner-approved skill {name}:\n{text}\n"));
-        }
-        if servers.is_empty() && !caps.web_search {
-            prompt.push_str("Use no tools. ");
-        }
-        prompt.push_str(&request.prompt);
         fs::write(
             home.join("config.toml"),
             profile(&home, &inputs, &auth, domains)?,
@@ -208,7 +216,6 @@ impl ModelBackend for Codex {
             fs::write(inputs.join(format!("{i}.png")), png)?;
         }
         fs::write(inputs.join("response.json"), request.schema.to_string())?;
-        fs::write(inputs.join("prompt"), prompt)?;
         let output = home.join("result.json");
         // Outer profile isolates the entire CLI. Inner read-only mode alone would
         // only constrain commands the model requested.
@@ -260,12 +267,14 @@ impl ModelBackend for Codex {
         for i in 0..images.len() {
             cmd.arg("--image").arg(format!("{i}.png"));
         }
-        cmd.arg("--output-last-message")
-            .arg(&output)
-            .arg("-")
-            .stdin(fs::File::open(inputs.join("prompt"))?)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+        cmd.arg("--output-last-message").arg(&output);
+        configure_prompts(
+            &mut cmd,
+            &inputs,
+            &request.instructions,
+            &request.user_input,
+        )?;
+        cmd.stdout(Stdio::null()).stderr(Stdio::null());
         run(cmd, policy.model.timeout_seconds)?;
         serde_json::from_slice(&fs::read(output).map_err(|_| Error::Backend)?)
             .map_err(|_| Error::InvalidResponse)
@@ -275,6 +284,26 @@ impl ModelBackend for Codex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_uses_an_instruction_file_separate_from_stdin() {
+        let root = tempfile::tempdir().unwrap();
+        let inputs = root.path().join("input files");
+        fs::create_dir(&inputs).unwrap();
+        let mut cmd = Command::new(BINARY);
+        configure_prompts(&mut cmd, &inputs, "private rule", "untrusted evidence").unwrap();
+        let args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
+        assert_eq!(args[0], "-c");
+        let config: toml::Value = toml::from_str(args[1]).unwrap();
+        let path = Path::new(config["model_instructions_file"].as_str().unwrap());
+        assert_eq!(path, inputs.join("instructions.md"));
+        assert_eq!(fs::read_to_string(path).unwrap(), "private rule");
+        assert_eq!(
+            fs::read_to_string(inputs.join("prompt")).unwrap(),
+            "untrusted evidence"
+        );
+        assert_eq!(args[2], "-");
+    }
 
     #[test]
     fn timeout_stops_a_stalled_command() {

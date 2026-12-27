@@ -118,7 +118,7 @@ impl Launcher {
         self.execute(request, login)
     }
 
-    fn execute(&self, mut r: Request<'_>, login: Login) -> Result<Value, Error> {
+    fn execute(&self, r: Request<'_>, login: Login) -> Result<Value, Error> {
         let temp = codex::workspace()?;
         let home = temp.path().join("home");
         let inputs = temp.path().join("inputs");
@@ -159,10 +159,6 @@ impl Launcher {
             "permissions":{"judge":{"filesystem":access,"network":{"enabled":true,"domains":domains}}}
         })).map_err(|_| Error::Unsupported)?;
         fs::write(home.join("config.toml"), profile)?;
-        r.prompt.push_str(&format!(
-            "\nReturn only one JSON object matching this schema. No markdown or commentary.\n{}",
-            r.schema
-        ));
         let mut stdin = tempfile::tempfile_in(temp.path())?;
         let mut stdout = tempfile::tempfile_in(temp.path())?;
         configure(&mut cmd, &r, login, &home, &inputs, &mut stdin)?;
@@ -192,12 +188,23 @@ fn configure(
     mut stdin: impl Write,
 ) -> Result<(), Error> {
     let model = &r.policy.model;
+    // Keep rubric and output constraints in a read-only file, out of stdin and argv.
+    let system = inputs.join("instructions.md");
+    fs::write(
+        &system,
+        format!(
+            "{}\nReturn only one JSON object matching this schema. No markdown or commentary.\n{}",
+            r.instructions, r.schema
+        ),
+    )?;
     match login {
         Login::Claude(token) => {
             cmd.env("CLAUDE_CODE_OAUTH_TOKEN", token)
                 .env("CLAUDE_CONFIG_DIR", home.join(".claude"))
                 .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
                 .env("DISABLE_AUTOUPDATER", "1")
+                .arg("--system-prompt-file")
+                .arg(&system)
                 .args([
                     "--print",
                     "--input-format",
@@ -251,6 +258,7 @@ fn configure(
             });
             fs::write(dir.join("settings.json"), settings.to_string())?;
             cmd.env("GOOGLE_GENAI_USE_GCA", "true")
+                .env("GEMINI_SYSTEM_MD", &system)
                 .env("GEMINI_CLI_NO_RELAUNCH", "true")
                 .env("CI", "true")
                 .args([
@@ -259,7 +267,7 @@ fn configure(
                     "--output-format",
                     "json",
                     "--prompt",
-                    "Follow the supplied rubric and JSON schema.",
+                    "Review the supplied evidence.",
                 ]);
             // Gemini expands @paths before sending the prompt. Only generate
             // references to neutral, zero-padded PNGs in the disposable cwd.
@@ -271,7 +279,7 @@ fn configure(
                 fs::write(inputs.join(&name), png)?;
                 writeln!(stdin, "@{name}")?;
             }
-            writeln!(stdin, "{}", r.prompt.replace('@', r"\u0040"))?;
+            writeln!(stdin, "{}", r.user_input.replace('@', r"\u0040"))?;
         }
     }
     Ok(())

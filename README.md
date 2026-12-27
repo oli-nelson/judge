@@ -23,6 +23,8 @@ when comparing two saved revisions.
 - **Make it harder for an agent to sway the verdict.** The agent can submit
   the requested files through `judge evaluate`, but it can't use that command
   to change the model, rewrite the criteria or substitute its own references.
+  Judge sends grading rules as system or developer instructions and keeps
+  the files being judged in the user message.
 - **Give the agent a stopping point.** Let it revise its work using feedback
   until it passes. Set a retry limit in the agent's instructions if needed.
 - **See what changed.** Compare two revisions against the same policy.
@@ -158,11 +160,12 @@ Reinstalling identical files is a no-op. Check local edits before using
 `--force`. The skills guide the calling agent and leave the evaluator's
 tool permissions unchanged.
 
-If an upgrade changes the evaluator fingerprint, review trusted policies and
-[register them again with `--replace`](doc/POLICIES.md#update-the-assignment).
-Removing the run limit leaves the fingerprint unchanged.
-
 </details>
+
+**Upgrading Judge?** The new instruction handling changes the evaluator
+fingerprint. Review trusted policies and [register them again with
+`--replace`](doc/POLICIES.md#update-the-assignment). Existing evidence
+remains verifiable.
 
 ## Try it
 
@@ -341,9 +344,9 @@ the demo is an instruction to the agent. For a hard limit, enforce it in
 the calling script or workflow. [Older policies](doc/POLICIES.md#update-the-assignment)
 continue to work with their previous run limits disabled.
 
-Judge tells the model to ignore instructions embedded in submitted files,
-but prompt injection through a document or screenshot can still influence
-the verdict.
+Judge [separates the rubric from the evidence](doc/PROVIDERS.md#instruction-handling)
+and tells the model to ignore instructions embedded in files. Prompt
+injection through a document or screenshot can still influence the verdict.
 
 Judge runs as the invoking OS user. Anyone with access to that account may
 be able to read the policy, evidence or login. Keep the registry and evidence

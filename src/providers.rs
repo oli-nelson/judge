@@ -17,24 +17,9 @@ impl ModelBackend for Providers {
         Ok(())
     }
 
-    fn judge(&self, mut request: Request<'_>) -> Result<Value, Error> {
-        let kind = request.policy.model.backend;
-        if kind == Backend::CodexCli {
-            return codex::Codex.judge(request);
-        }
-        let mut prompt = String::new();
-        for name in &request.policy.model.capabilities.skills {
-            let bytes = request
-                .assets
-                .get(&format!("skill.{name}"))
-                .ok_or(Error::Integrity)?;
-            let text = std::str::from_utf8(bytes).map_err(|_| Error::Integrity)?;
-            prompt.push_str(&format!("Owner-approved skill {name}:\n{text}\n"));
-        }
-        prompt.push_str("Use no tools. ");
-        prompt.push_str(&request.prompt);
-        request.prompt = prompt;
-        match kind {
+    fn judge(&self, request: Request<'_>) -> Result<Value, Error> {
+        match request.policy.model.backend {
+            Backend::CodexCli => codex::Codex.judge(request),
             Backend::ClaudeCode | Backend::GeminiCli => {
                 request.launcher.ok_or(Error::Integrity)?.judge(request)
             }
