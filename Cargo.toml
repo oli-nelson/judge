@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 publish = false
+license = "MIT"
 description = "Evaluate submitted work against a user-defined policy"
 
 [dependencies]
@@ -15,5 +16,12 @@ serde_yaml = "0.9"
 sha2 = "0.10"
 tempfile = "3"
 toml = "0.9"
-nix = { version = "0.31", features = ["signal", "fs", "user"] }
+fs4 = "1.1"
+process-wrap = { version = "10.0.1", default-features = false, features = ["std", "process-group", "job-object"] }
 getrandom = "0.4"
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", features = ["user"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_System_Threading", "Win32_Storage_FileSystem"] }

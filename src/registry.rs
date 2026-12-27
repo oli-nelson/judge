@@ -11,13 +11,25 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(unix)]
+type Account = u32;
+#[cfg(windows)]
+type Account = String;
+
+#[cfg(unix)]
+fn account() -> Result<Account, Error> {
+    Ok(nix::unistd::Uid::current().as_raw())
+}
+#[cfg(windows)]
+use crate::windows::account;
+
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 pub struct Assignment {
     pub id: String,
     pub version: String,
     pub policy_sha256: String,
     pub project: PathBuf,
-    pub uid: u32,
+    pub uid: Account,
 }
 
 pub struct Installed {
@@ -36,6 +48,7 @@ pub fn publish(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     tmp.write_all(bytes)?;
     tmp.as_file().sync_all()?;
     tmp.persist(path).map_err(|_| Error::Storage)?;
+    #[cfg(unix)]
     fs::File::open(dir)?.sync_all()?;
     Ok(())
 }
@@ -147,7 +160,7 @@ pub fn register(
         policy_sha256: hash(&raw),
         version,
         project,
-        uid: nix::unistd::Uid::current().as_raw(),
+        uid: account()?,
     };
     let binding = serde_json::to_vec(&a).map_err(|_| Error::Policy)?;
     if dest.exists() && fs::read(&dest)? != binding && !replace {
@@ -178,7 +191,7 @@ pub fn load(home: &Path, id: &str, backend: &impl ModelBackend) -> Result<Instal
     let a: Assignment =
         serde_json::from_slice(&fs::read(assignment_file(home, id)).map_err(|_| Error::Policy)?)
             .map_err(|_| Error::Policy)?;
-    if a.id != id || !valid_id(&a.version) || a.uid != nix::unistd::Uid::current().as_raw() {
+    if a.id != id || !valid_id(&a.version) || a.uid != account()? {
         return Err(Error::Policy);
     }
     let dir = home.join("versions").join(&a.version);

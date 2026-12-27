@@ -137,13 +137,11 @@ impl Policy {
                 command,
                 timeout_seconds,
             } = &input.source
-            {
-                if *timeout_seconds == 0
+                && (*timeout_seconds == 0
                     || command.first().is_none_or(|s| s.is_empty())
-                    || command.iter().any(|arg| arg.contains('\0'))
-                {
-                    return Err(Error::Policy);
-                }
+                    || command.iter().any(|arg| arg.contains('\0')))
+            {
+                return Err(Error::Policy);
             }
             let c = &input.checks;
             if !valid_id(&input.id)

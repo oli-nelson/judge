@@ -1,0 +1,2 @@
+# Keep embedded assets, policy hashes and shell scripts identical on all runners.
+* text=auto eol=lf

@@ -7,6 +7,8 @@ mod inputs;
 mod policy;
 mod registry;
 mod skills;
+#[cfg(windows)]
+mod windows;
 use engine::evaluate;
 
 use clap::Parser;

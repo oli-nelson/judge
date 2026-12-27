@@ -1,172 +1,177 @@
 # Judge
 
-Judge evaluates a candidate image against named references and a YAML rubric.
-Follow progress in the [roadmap](roadmap.md). The [spec](spec.md)
-describes the intended release.
+Judge is a Rust CLI that checks images against a YAML policy using your Codex
+subscription. Give an agent a policy ID and the names of the files to submit.
+Judge checks the files locally, asks Codex to apply the rubric, and saves the
+verdict and supporting evidence.
+
+For example, a designer can register an approved screenshot and ask an agent to
+submit a new rendering. The agent runs one command without supplying the
+reference image or writing the grading prompt.
+
+```sh
+judge evaluate --policy example --input candidate=./screenshot.png
+```
+
+[Policy guide](doc/POLICIES.md) · [Examples](#try-it) · [Agent skills](#install-the-agent-skills) · [Changelog](CHANGELOG.md) · [Releases](doc/RELEASES.md)
+
+## Install
+
+Build from the repository root with Rust 1.88 or later, or extract the
+`judge` or `judge.exe` binary from a [release](https://github.com/oli-nelson/judge/releases)
+for your platform and put it on your PATH.
+
+```sh
+cargo install --locked --path .
+judge --version
+```
+
+**Codex CLI 0.180.0** is required to register or evaluate policies. Judge
+launches the native executable at a fixed path. Install the matching Codex
+distribution there, including its platform helpers. A shell alias or npm
+launcher on PATH is insufficient.
+
+| Platform | Expected executable |
+| --- | --- |
+| macOS, Apple Silicon | `/opt/homebrew/Caskroom/codex/0.180.0/bin/codex` |
+| macOS, Intel | `/usr/local/Caskroom/codex/0.180.0/bin/codex` |
+| Linux x64 | `/opt/codex/0.180.0/bin/codex` |
+| Windows x64 | `C:\Program Files\Codex\0.180.0\bin\codex.exe` |
+
+For live evaluations, sign in with ChatGPT and check `codex login status`.
+Judge needs a file-backed login in `$CODEX_HOME/auth.json` (default
+`~/.codex/auth.json`). API-key and keychain-only logins are unsupported.
+The terminal must allow Codex to create its sandbox. Check the
+[platform requirements](doc/RELEASES.md#native-checks) before using real data.
 
 ## Try it
 
-The live adapter targets Apple Silicon macOS with Rust 1.88 or later and
-Codex CLI 0.180.0 installed at
-`/opt/homebrew/Caskroom/codex/0.180.0/bin/codex`. It expects a current
-ChatGPT login in `$CODEX_HOME/auth.json` (default `~/.codex/auth.json`).
-Check with `codex login status`. Keychain-only and API-key logins are
-unsupported. Run from a terminal that allows creating a macOS sandbox.
+Run these examples from a source checkout with `judge` installed. The setup
+program makes two policy bundles, a blue circle, a red circle and an undersized
+image in a new temporary directory. It prints the directory path. Set
+`JUDGE_HOME` to that path in a **fresh terminal** to keep the demo separate
+from your usual assignments. Close the terminal to return to your usual setup.
 
-The setup example creates a fresh temporary directory with a blue circle
-reference, a red candidate and a matching blue candidate. Each evaluation
-sends the two normalized images and rubric to Codex using your subscription.
+**macOS or Linux**
 
 ```sh
-cargo build --locked
 export JUDGE_HOME="$(cargo run --locked --quiet --example setup)"
-target/debug/judge policy register --file "$JUDGE_HOME/policies/example/policy.yaml" --project "$PWD"
-target/debug/judge evaluate --policy example --input "candidate=$JUDGE_HOME/screenshot.png"
-target/debug/judge evaluate --policy example --input "candidate=$JUDGE_HOME/match.png"
 ```
 
-Expect a color failure followed by a pass. Inspect the JSON `verdict`.
-Exit code 0 means the evaluation completed, including a failed or
-inconclusive judgement. Codes 2, 3 and 4 indicate invalid arguments,
-policy or budget errors, and operational failures respectively.
+**Windows PowerShell**
+
+```powershell
+$env:JUDGE_HOME = (cargo run --locked --quiet --example setup)
+$JUDGE_HOME = $env:JUDGE_HOME
+```
+
+The remaining commands work in both shells.
+
+### 1. Register a reference and evaluate one image
+
+The [example policy](examples/policy.yaml) checks shape and color. The owner
+registers it once for the current project. Judge snapshots the YAML and
+`reference.png` together and returns the policy version and `direct_inputs`.
+
+```sh
+judge policy register --file "$JUDGE_HOME/policies/example/policy.yaml" --project "$PWD"
+judge evaluate --policy example --input "candidate=$JUDGE_HOME/wrong-size.png"
+```
+
+This first run fails locally without a model call. The relevant JSON fields are
+
+```json
+{
+  "checks": "fail",
+  "verdict": "fail",
+  "violations": [{ "input": "candidate", "check": "dimensions", "expected": [512, 384] }]
+}
+```
+
+Now submit two full-size images. These calls send the normalized images and
+rubric to Codex using your subscription. Expect a color failure for the red
+circle and a pass for the blue one. Save the two `run_id` values.
+
+```sh
+judge evaluate --policy example --input "candidate=$JUDGE_HOME/screenshot.png"
+judge evaluate --policy example --input "candidate=$JUDGE_HOME/match.png"
+```
+
+**Read the JSON verdict.** Exit code 0 means the evaluation completed.
+A verdict can be `pass`, `fail` or `inconclusive`. For automation, require both
+exit code 0 and `verdict == "pass"`. Errors use `error.code` and a nonzero exit.
+
+### 2. Submit two files under one policy
+
+The [states policy](examples/states.yaml) checks that the idle indicator
+matches the reference and that only the fill changes when it enters the
+alert state. Registration returns `["idle", "alert"]`. Supply each name once.
+
+```sh
+judge policy register --file "$JUDGE_HOME/policies/states/policy.yaml" --project "$PWD"
+judge evaluate --policy states --input "idle=$JUDGE_HOME/match.png" --input "alert=$JUDGE_HOME/screenshot.png"
+```
+
+Expect a pass. Swap the files to try a failure. This policy uses
+`verdict_only`, so the response omits criterion observations. The private
+evidence still records them.
+
+### 3. Compare revisions and verify a run
+
+Replace `RED_RUN_ID` and `BLUE_RUN_ID` with the full-size runs from step 1.
+Judge checks the saved evidence, randomizes the presentation order and maps
+the result back to `left` or `right`. It can also return `tie` or `inconclusive`.
+
+```sh
+judge compare --policy example --left RED_RUN_ID --right BLUE_RUN_ID
+judge evidence verify --run BLUE_RUN_ID --policy-file "$JUDGE_HOME/policies/example/policy.yaml"
+```
+
+Verification works offline. Check for `"verified": true` and an empty
+`mismatches` list. The [policy guide](doc/POLICIES.md) explains how to adapt
+these examples to your project, update a policy and interpret failures.
 
 ## Install the agent skills
 
-After testing the example, use `cargo install --locked --path .` to put
-`judge` on your Cargo bin path. The binary contains both skills, so installing
-them works offline without an assignment or model login.
+Both skills are embedded in Judge and install offline.
 
 ```sh
-# Both skills for the current user
 judge skills install
-
-# Only the submission skill in the current project
 judge skills install judge-submit --scope project
-
-# Only the policy authoring skill for this user
 judge skills install judge-policy --scope user
 ```
 
-Open a fresh agent session in the project. Ask `$judge-policy` to draft a
-policy and provide a public submission contract. Once the owner registers
-it, ask `$judge-submit` to evaluate a candidate with that policy ID. Neither
-skill grants administration privileges or changes the internal judge's tools.
+The first command installs both for the current user. The other commands
+install one skill under the project's `./.agents/skills` or the user's
+`~/.agents/skills`. Reinstalling identical content is a no-op. Check local
+edits before using `--force` to replace bundled files.
 
-User installs use `$HOME/.agents/skills`. Project installs use
-`./.agents/skills` from the directory where you invoke Judge. Reinstalling
-identical content is a no-op. Check local edits before using `--force` to
-replace bundled files. The installer refuses symlink destinations and
-preserves unrelated files.
+Start a fresh agent session. Ask `$judge-policy` to draft a policy and list
+the files an agent must supply. After the owner registers it, ask
+`$judge-submit` to evaluate the candidate by policy ID. Neither skill changes
+the internal model's tool permissions.
 
-## Policy and evidence
+## Privacy and limitations
 
-Registration installs a snapshot in `$JUDGE_HOME` (default `~/.judge`).
-Use only trusted policy bundles. Registering authorizes the model provider
-to receive the rubric and normalized inputs. Use `--replace` for intentional
-changes. Each ID selects one project per OS account. Keep Judge state and
-the absolute evidence directory outside that project.
+Only register trusted policies. The CLI runs as the invoking OS account.
+Owner and submitter are workflow roles. Anyone with access to that account
+may be able to read the policy, evidence or login directly. Keep the registry
+and evidence private and outside the project. Verification depends on an
+intact registry. The model has had smoke tests, with no human-labelled benchmark.
 
-The [example template](examples/policy.yaml) uses an absolute evidence path
-supplied by setup. Repeat `--input NAME=PATH` for each direct input. Every
-criterion lists its input IDs, including at least one candidate. The model
-receives the images in policy order and instructions to use only the listed
-inputs per criterion. All share one model context. The adapter limits the
-expanded comparison to 20 images.
-
-### Compare two revisions
-
-Use the run IDs of two completed evaluations under the same assignment
-and version. Both must have passed deterministic checks, even if the model
-rejected their visual results.
+## Development
 
 ```sh
-target/debug/judge compare --policy example --left RUN_ID_1 --right RUN_ID_2
-```
-
-Judge rechecks the saved images and records, then randomly presents the two
-sets to Codex as A and B. The first non-tied criterion in policy order
-decides the result. Identical images tie without a model call. Comparison
-uses one budget slot. Winning a comparison does not imply acceptance.
-
-### Trusted capture
-
-Replace a direct input's source with this block and register again.
-
-```yaml
-source:
-  type: capture
-  command: ["./collect.sh", "--theme", "light"]
-  timeout_seconds: 30
-```
-
-Only the program itself is pinned. Supply a self-contained executable or
-script with a shebang inside the policy directory. Judge stages the verified
-bytes in a disposable policy directory, passes the fixed arguments directly
-and sets `JUDGE_PROJECT` and `JUDGE_OUTPUT`. The project is read-only and
-the output path must be a new regular file. For example, a fixture script
-could run `cat "$JUDGE_PROJECT/screen.png" > "$JUDGE_OUTPUT"`. Do not pass an
-input for this ID. A script copying a project file proves only which bytes
-it collected. The trusted script must isolate any application under test
-from its own output. Never launch untrusted project code with the script's
-permissions.
-
-### Feedback and tool access
-
-Set `confidential: true` together with `feedback: verdict_only` to suppress
-observations and disable all optional tools. Observations mode can reveal
-reference and rubric details. Input and output filtering cannot protect
-against direct access to local files.
-
-A nonconfidential policy can set `model.capabilities.web_search: true` or
-list names in `model.capabilities.skills` and `model.capabilities.mcp_servers`.
-The owner must first put self-contained skill instructions at
-`$JUDGE_HOME/capabilities/skills/NAME/SKILL.md` and HTTPS MCP endpoints at
-`$JUDGE_HOME/capabilities/mcp/NAME.url` as applicable. Skill text is included
-directly in the prompt. No skill scripts or ambient skills are loaded. Each
-endpoint is a single HTTPS URL without credentials, port, query or fragment.
-The model can contact the listed servers and send them data. Only approve
-trusted destinations. Changes require re-registration.
-
-### Evidence
-
-The example stores records under
-`$JUDGE_HOME/evidence/<policy_version>/<run_id>/`. Before starting work
-Judge charges a slot in the local ledger.
-A completed run has a verified record digest. Failed and interrupted runs
-remain charged. The next evaluation or verification marks abandoned reservations
-interrupted. Inspect a run by substituting its JSON run ID below.
-
-```sh
-target/debug/judge evidence verify --run RUN_ID --policy-file "$JUDGE_HOME/policies/example/policy.yaml"
-```
-
-Omit `--policy-file` to verify only the stored record, policy snapshot,
-manifest and normalized image files. The ledger lives outside evidence.
-Treat both locations as private. Even with verdict-only feedback, evidence
-retains model observations. The example directory is temporary and may be
-removed by the OS.
-
-Judge stages images under neutral names and starts a fresh Codex process
-with a restricted filesystem and network profile. The profile grants read
-access to the selected login file and permits ChatGPT and authentication
-hosts by default. The inner session runs with shell tools, plugins and
-subagents disabled, without loading user configuration. Judge does not
-fall back to API billing or unsandboxed execution.
-
-## Limitations
-
-The standalone CLI uses the invoking account. Owner and submitter roles are
-workflow conventions within that account. The model sandbox and feedback
-filtering do not restrict an agent's direct access to local state. Evidence
-verification relies on the registry remaining intact. Model
-quality has only been smoke-tested. The human-labelled benchmark was skipped.
-
-## Check the build
-
-```sh
-cargo fmt --check
+cargo fmt --all -- --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
-# Separate macOS sandbox test using dummy files, without a model call
-cargo test --locked -- --ignored
+bash scripts/test-release.sh
 ```
+
+See the [specification](spec.md), [roadmap](roadmap.md) and
+[release procedure](doc/RELEASES.md) for design decisions, test coverage
+and manual sandbox checks.
+
+## Licence
+
+[MIT](LICENSE) © 2026 Oliver Nelson.

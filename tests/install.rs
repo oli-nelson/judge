@@ -5,6 +5,7 @@ fn install(root: &Path, args: &[&str], exit: i32) -> Value {
     let output = Command::new(env!("CARGO_BIN_EXE_judge"))
         .env_clear()
         .env("HOME", root.join("user"))
+        .env("USERPROFILE", root.join("user"))
         .current_dir(root)
         .args(["skills", "install"])
         .args(args)
@@ -63,6 +64,17 @@ fn reject_redirected_destinations_even_with_force() {
         let outside = tempfile::tempdir().unwrap();
         let link = temp.path().join(target);
         fs::create_dir_all(link.parent().unwrap()).unwrap();
+        #[cfg(windows)]
+        assert!(
+            Command::new("cmd.exe")
+                .args(["/d", "/c", "mklink", "/J"])
+                .arg(&link)
+                .arg(outside.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+        #[cfg(unix)]
         std::os::unix::fs::symlink(outside.path(), link).unwrap();
         install(
             temp.path(),

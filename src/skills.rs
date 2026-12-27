@@ -84,6 +84,10 @@ fn check(base: &Path, relative: &Path, bytes: &[u8], force: bool) -> Result<bool
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(true),
             Err(e) => return Err(e.into()),
         };
+        #[cfg(windows)]
+        if crate::windows::reparse_point(&meta) {
+            return Err(Error::SkillConflict);
+        }
         if meta.is_symlink() {
             return Err(Error::SkillConflict);
         }

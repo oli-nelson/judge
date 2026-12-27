@@ -119,7 +119,10 @@ fn invalid_inputs_never_call_the_model() {
 
 #[test]
 fn invalid_policy_and_tool_grants_rejected() {
-    let s = include_str!("../examples/policy.yaml").replace("EVIDENCE_PATH", "/tmp/evidence");
+    let s = include_str!("../examples/policy.yaml").replace(
+        "EVIDENCE_PATH",
+        &serde_json::to_string(&env::temp_dir()).unwrap(),
+    );
     for cfg in [
         s.replace("confidential: false", "confidential: true"),
         s.replace(
@@ -512,7 +515,8 @@ fn policy_capabilities_are_opt_in_and_pinned() {
 }
 
 #[test]
-#[ignore = "runs the pinned macOS sandbox, no model"]
+#[cfg(unix)]
+#[ignore = "runs the pinned Codex sandbox, no model"]
 fn trusted_capture() {
     let (dir, input) = setup(false);
     let home = dir.path();
@@ -566,4 +570,92 @@ fn bundled_authoring_example_registers_without_private_data() {
     .unwrap();
     assert_eq!(value["direct_inputs"], json!(["candidate"]));
     assert!(!value.to_string().contains("reference.png"));
+}
+
+#[test]
+fn states_example_binds_two_submissions_and_hides_observations() {
+    struct States;
+    impl ModelBackend for States {
+        fn judge(&self, request: Request) -> Result<Value, Error> {
+            assert_eq!(request.images.len(), 3);
+            assert_eq!(request.images[0], request.images[1]);
+            assert_ne!(request.images[1], request.images[2]);
+            Ok(json!(Response {
+                criteria: vec![
+                    decision("idle_matches", Verdict::Pass),
+                    decision("alert_changes", Verdict::Pass),
+                ],
+            }))
+        }
+    }
+    let (dir, _) = setup(false);
+    let home = dir.path();
+    let registration = edit_policy(home, |_| {
+        include_str!("../examples/states.yaml").replace(
+            "EVIDENCE_PATH",
+            &serde_json::to_string(&home.join("runs")).unwrap(),
+        )
+    })
+    .unwrap();
+    assert_eq!(registration["direct_inputs"], json!(["idle", "alert"]));
+    let args = [
+        format!("alert={}", home.join("candidate.png").display()),
+        format!(
+            "idle={}",
+            home.join("policies/example/reference.png").display()
+        ),
+    ];
+    assert!(matches!(
+        evaluate(home, "states", &args[..1], &States),
+        Err(Error::Args)
+    ));
+    let (exit, result) = evaluate(home, "states", &args, &States).unwrap();
+    assert_eq!(exit, 0);
+    assert_eq!(result["verdict"], "pass");
+    assert!(result.get("criteria").is_none());
+    assert_eq!(
+        evidence::verify(home, result["run_id"].as_str().unwrap(), None)
+            .unwrap()
+            .0,
+        0
+    );
+}
+
+#[test]
+fn settings_walkthrough_registers_and_accepts_the_documented_input() {
+    let (dir, _) = setup(false);
+    let home = dir.path();
+    let bundle = home.join("judge-policies/settings");
+    let project = home.join("my-app");
+    fs::create_dir_all(&bundle).unwrap();
+    fs::create_dir_all(project.join("build")).unwrap();
+    let yaml = include_str!("../doc/POLICIES.md")
+        .split_once("```yaml\n")
+        .unwrap()
+        .1
+        .split_once("\n```")
+        .unwrap()
+        .0
+        .replace(
+            "/home/alex/JudgeEvidence/settings",
+            &serde_json::to_string(&home.join("settings-runs")).unwrap(),
+        );
+    let file = bundle.join("policy.yaml");
+    fs::write(&file, yaml).unwrap();
+    RgbImage::new(1280, 720)
+        .save(bundle.join("approved.png"))
+        .unwrap();
+    let registration = registry::register(home, &file, &project, false, &Stub).unwrap();
+    assert_eq!(registration["direct_inputs"], json!(["screenshot"]));
+    let path = project.join("build/settings.png");
+    RgbImage::new(1, 1).save(&path).unwrap();
+    let (exit, result) = evaluate(
+        home,
+        "settings",
+        &[format!("screenshot={}", path.display())],
+        &Stub,
+    )
+    .unwrap();
+    assert_eq!(exit, 0);
+    assert_eq!(result["violations"][0]["check"], "dimensions");
 }

@@ -1,0 +1,29 @@
+schema_version: 1
+id: states
+inputs:
+  - id: reference
+    source: {type: policy, path: reference.png}
+    checks: {formats: [png], max_bytes: 1048576, width: 512, height: 384, alpha: opaque}
+  - id: idle
+    source: {type: direct}
+    checks: {formats: [png], max_bytes: 1048576, width: 512, height: 384, alpha: opaque}
+  - id: alert
+    source: {type: direct}
+    checks: {formats: [png], max_bytes: 1048576, width: 512, height: 384, alpha: opaque}
+model:
+  backend: codex-cli
+  name: gpt-6.2-sol
+  reasoning: low
+  timeout_seconds: 90
+evidence:
+  directory: EVIDENCE_PATH
+criteria:
+  - id: idle_matches
+    inputs: [reference, idle]
+    requirement: The idle indicator must match the reference in color, size, shape and position.
+  - id: alert_changes
+    inputs: [idle, alert]
+    requirement: Only the indicator fill should change from blue to red. Keep its size, shape, position and background unchanged.
+confidential: true
+feedback: verdict_only
+max_runs: 10

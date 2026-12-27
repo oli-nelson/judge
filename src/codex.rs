@@ -1,12 +1,12 @@
 use crate::{Error, ModelBackend, Request, policy::Policy};
-use nix::{
-    sys::signal::{Signal, killpg},
-    unistd::Pid,
-};
+use process_wrap::std::CommandWrap;
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
+#[cfg(windows)]
+use std::os::windows::fs::symlink_file as symlink;
 use std::{
     env, fs,
-    os::unix::{fs::symlink, process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -14,7 +14,35 @@ use std::{
 
 pub struct Codex;
 pub const VERSION: &str = "0.180.0";
+// Do not search the submitting project's PATH for a program that gets login access.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const BINARY: &str = "/opt/homebrew/Caskroom/codex/0.180.0/bin/codex";
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+const BINARY: &str = "/usr/local/Caskroom/codex/0.180.0/bin/codex";
+#[cfg(target_os = "linux")]
+const BINARY: &str = "/opt/codex/0.180.0/bin/codex";
+#[cfg(windows)]
+const BINARY: &str = r"C:\Program Files\Codex\0.180.0\bin\codex.exe";
+
+pub fn workspace() -> Result<tempfile::TempDir, Error> {
+    #[cfg(target_os = "macos")]
+    let parent = PathBuf::from("/private/tmp");
+    #[cfg(target_os = "linux")]
+    let parent = PathBuf::from("/var/tmp");
+    #[cfg(windows)]
+    let parent = env::temp_dir();
+    Ok(tempfile::Builder::new()
+        .prefix("judge-")
+        .tempdir_in(parent)?)
+}
+
+pub fn access_rules() -> Value {
+    let mut access = json!({":minimal":"read"});
+    if cfg!(unix) {
+        access[":slash_tmp"] = json!("deny");
+    }
+    access
+}
 
 fn subscription() -> Result<PathBuf, Error> {
     let path = env::var_os("CODEX_HOME")
@@ -51,7 +79,7 @@ pub fn endpoint(url: &str) -> Result<&str, Error> {
 
 fn profile(home: &Path, inputs: &Path, auth: &Path, domains: Value) -> Result<String, Error> {
     // Pass paths through TOML serialization, never interpolate them as configuration.
-    let mut access = json!({":minimal":"read",":slash_tmp":"deny"});
+    let mut access = access_rules();
     access[BINARY] = json!("read");
     for (path, mode) in [
         (home, "write"),
@@ -71,11 +99,13 @@ fn profile(home: &Path, inputs: &Path, auth: &Path, domains: Value) -> Result<St
     .map_err(|_| Error::Unsupported)
 }
 
-pub fn run(cmd: &mut Command, seconds: u64) -> Result<(), Error> {
-    let mut child = cmd
-        .process_group(0)
-        .spawn()
-        .map_err(|_| Error::Unsupported)?;
+pub fn run(cmd: Command, seconds: u64) -> Result<(), Error> {
+    let mut cmd = CommandWrap::from(cmd);
+    #[cfg(unix)]
+    cmd.wrap(process_wrap::std::ProcessGroup::leader());
+    #[cfg(windows)]
+    cmd.wrap(process_wrap::std::JobObject);
+    let mut child = cmd.spawn().map_err(|_| Error::Unsupported)?;
     let started = Instant::now();
     loop {
         match child.try_wait() {
@@ -90,8 +120,7 @@ pub fn run(cmd: &mut Command, seconds: u64) -> Result<(), Error> {
                 std::thread::sleep(Duration::from_millis(50))
             }
             result => {
-                let _ = killpg(Pid::from_raw(child.id() as i32), Signal::SIGKILL);
-                let _ = child.wait();
+                let _ = child.kill();
                 return Err(if result.is_err() {
                     Error::Backend
                 } else {
@@ -102,18 +131,32 @@ pub fn run(cmd: &mut Command, seconds: u64) -> Result<(), Error> {
     }
 }
 
-pub fn sandbox(home: &Path, inputs: &Path) -> Command {
+pub fn sandbox(home: &Path, inputs: &Path) -> Result<Command, Error> {
+    // Codex refuses to stage its platform helpers when CODEX_HOME is itself TMPDIR.
+    let tmp = home.join("tmp");
+    fs::create_dir(&tmp)?;
     let mut cmd = Command::new(BINARY);
-    cmd.env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("SSL_CERT_FILE", "/etc/ssl/cert.pem")
-        .env("CODEX_CA_CERTIFICATE", "/etc/ssl/cert.pem")
-        .env("HOME", home)
+    cmd.env_clear();
+    #[cfg(unix)]
+    cmd.env("PATH", "/usr/bin:/bin");
+    #[cfg(target_os = "macos")]
+    cmd.env("SSL_CERT_FILE", "/etc/ssl/cert.pem")
+        .env("CODEX_CA_CERTIFICATE", "/etc/ssl/cert.pem");
+    #[cfg(windows)]
+    cmd.env("PATH", r"C:\Windows\System32")
+        .env("SystemRoot", r"C:\Windows")
+        .env("USERPROFILE", home)
+        .env("TEMP", &tmp)
+        .env("TMP", &tmp);
+    cmd.env("HOME", home)
         .env("CODEX_HOME", home)
-        .env("TMPDIR", home)
+        .env("TMPDIR", &tmp)
         .current_dir(inputs)
-        .args(["sandbox", "-P", "judge", "--"]);
-    cmd
+        .args(["sandbox", "-P", "judge"]);
+    #[cfg(windows)]
+    cmd.args(["-c", r#"windows.sandbox="elevated""#]);
+    cmd.arg("--");
+    Ok(cmd)
 }
 
 impl ModelBackend for Codex {
@@ -129,7 +172,7 @@ impl ModelBackend for Codex {
                 }
             })
             .sum::<usize>();
-        if count > 20 || !cfg!(target_os = "macos") || !Path::new(BINARY).is_file() {
+        if count > 20 || !Path::new(BINARY).is_file() {
             return Err(Error::Unsupported);
         }
         Ok(())
@@ -137,13 +180,11 @@ impl ModelBackend for Codex {
     fn judge(&self, request: Request<'_>) -> Result<Value, Error> {
         let policy = request.policy;
         let images = request.images;
-        if !cfg!(target_os = "macos") || !Path::new(BINARY).is_file() {
+        if !Path::new(BINARY).is_file() {
             return Err(Error::Unsupported);
         }
         let auth = subscription()?;
-        let temp = tempfile::Builder::new()
-            .prefix("judge-")
-            .tempdir_in("/private/tmp")?;
+        let temp = workspace()?;
         let home = temp.path().join("home");
         let inputs = temp.path().join("inputs");
         fs::create_dir(&home)?;
@@ -182,7 +223,7 @@ impl ModelBackend for Codex {
         let output = home.join("result.json");
         // Outer profile isolates the entire CLI. Inner read-only mode alone would
         // only constrain commands the model requested.
-        let mut cmd = sandbox(&home, &inputs);
+        let mut cmd = sandbox(&home, &inputs)?;
         cmd.args([
             BINARY,
             "exec",
@@ -235,7 +276,7 @@ impl ModelBackend for Codex {
             .stdin(fs::File::open(inputs.join("prompt"))?)
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        run(&mut cmd, policy.model.timeout_seconds)?;
+        run(cmd, policy.model.timeout_seconds)?;
         serde_json::from_slice(&fs::read(output).map_err(|_| Error::Backend)?)
             .map_err(|_| Error::InvalidResponse)
     }
@@ -247,15 +288,25 @@ mod tests {
 
     #[test]
     fn timeout_stops_a_stalled_command() {
-        let mut cmd = Command::new("/bin/sleep");
-        cmd.arg("10");
-        assert!(matches!(run(&mut cmd, 0), Err(Error::Timeout)));
+        #[cfg(unix)]
+        let cmd = {
+            let mut cmd = Command::new("/bin/sleep");
+            cmd.arg("10");
+            cmd
+        };
+        #[cfg(windows)]
+        let cmd = {
+            let mut cmd = Command::new("ping.exe");
+            cmd.args(["-n", "10", "127.0.0.1"]).stdout(Stdio::null());
+            cmd
+        };
+        assert!(matches!(run(cmd, 0), Err(Error::Timeout)));
     }
 
     #[test]
-    #[ignore = "requires macOS, the pinned Codex binary and permission to create a sandbox"]
+    #[ignore = "requires the pinned Codex binary and permission to create a sandbox"]
     fn sandbox_restricts_reads_and_writes() {
-        let temp = tempfile::tempdir_in("/private/tmp").unwrap();
+        let temp = workspace().unwrap();
         let home = temp.path().join("home");
         let inputs = temp.path().join("inputs");
         let auth = temp.path().join("test-auth");
@@ -273,7 +324,8 @@ mod tests {
             profile(&home, &inputs, &auth, json!({"chatgpt.com":"allow"})).unwrap(),
         )
         .unwrap();
-        let mut cmd = sandbox(&home, &inputs);
+        let mut cmd = sandbox(&home, &inputs).unwrap();
+        #[cfg(unix)]
         cmd.args([
             "/bin/sh",
             "-c",
@@ -294,6 +346,32 @@ mod tests {
         .arg(&hidden)
         .arg(&project_file)
         .arg(unrelated.path());
+        #[cfg(windows)]
+        {
+            fs::write(
+                inputs.join("check.cmd"),
+                r#"@echo off
+if not defined HTTPS_PROXY exit /b 10
+type 0.png > "%HOME%\output" || exit /b 11
+type "%~1" >> "%HOME%\output" || exit /b 12
+type "%~2" > nul 2>&1 && exit /b 13
+(echo changed > 0.png) && exit /b 14
+(echo changed > "%~1") && exit /b 15
+mkdir "%HOME%\skills" && exit /b 16
+type "%~3" > nul 2>&1 && exit /b 17
+type "%~4" > nul 2>&1 && exit /b 18
+exit /b 0
+"#,
+            )
+            .unwrap();
+            cmd.args([r"C:\Windows\System32\cmd.exe", "/d", "/c", "check.cmd"])
+                .arg(&auth)
+                .arg(&hidden)
+                .arg(&project_file)
+                .arg(unrelated.path());
+        }
         assert_eq!(cmd.status().unwrap().code(), Some(0));
+        assert_eq!(fs::read(&auth).unwrap(), b"fixture");
+        assert_eq!(fs::read(inputs.join("0.png")).unwrap(), b"fixture");
     }
 }

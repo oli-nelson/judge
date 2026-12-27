@@ -2,13 +2,14 @@ use crate::{
     Error, hash,
     registry::{self, Assignment, Installed},
 };
-use nix::fcntl::{Flock, FlockArg};
+use fs4::{FileExt, TryLockError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+#[cfg(unix)]
+use std::os::unix::fs::DirBuilderExt;
 use std::{
     collections::BTreeMap,
     fs::{self, File},
-    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -49,8 +50,10 @@ fn lock_file(home: &Path, name: &str) -> Result<File, Error> {
         .open(home.join("locks").join(name))?)
 }
 
-pub fn lock_registry(home: &Path) -> Result<Flock<File>, Error> {
-    Flock::lock(lock_file(home, "registry")?, FlockArg::LockExclusive).map_err(|_| Error::Storage)
+pub fn lock_registry(home: &Path) -> Result<File, Error> {
+    let lock = lock_file(home, "registry")?;
+    FileExt::lock(&lock)?;
+    Ok(lock)
 }
 
 fn read(home: &Path) -> Result<Ledger, Error> {
@@ -77,9 +80,10 @@ pub fn recover(home: &Path) -> Result<(), Error> {
         if entry.state != State::Pending {
             continue;
         }
-        let _lock = match Flock::lock(lock_file(home, id)?, FlockArg::LockExclusiveNonblock) {
-            Ok(lock) => lock,
-            Err((_, nix::errno::Errno::EAGAIN)) => continue,
+        let lock = lock_file(home, id)?;
+        match FileExt::try_lock(&lock) {
+            Ok(()) => (),
+            Err(TryLockError::WouldBlock) => continue,
             Err(_) => return Err(Error::Storage),
         };
         // Renaming is best effort. Registry state alone excludes partial files.
@@ -98,7 +102,7 @@ pub struct Reservation {
     pub started: u64,
     home: PathBuf,
     path: PathBuf,
-    _lock: Flock<File>,
+    _lock: File,
 }
 
 pub fn reserve(installed: &Installed) -> Result<Reservation, Error> {
@@ -117,8 +121,8 @@ pub fn reserve(installed: &Installed) -> Result<Reservation, Error> {
     if ledger.contains_key(&id) {
         return Err(Error::Storage);
     }
-    let lock =
-        Flock::lock(lock_file(home, &id)?, FlockArg::LockExclusive).map_err(|_| Error::Storage)?;
+    let lock = lock_file(home, &id)?;
+    FileExt::lock(&lock)?;
     let path = installed
         .policy
         .evidence
@@ -152,7 +156,10 @@ impl Reservation {
     }
     pub fn prepare(&self, installed: &Installed) -> Result<(), Error> {
         fs::create_dir_all(self.path.parent().unwrap())?;
+        #[cfg(unix)]
         fs::DirBuilder::new().mode(0o700).create(&self.path)?;
+        #[cfg(windows)]
+        fs::create_dir(&self.path)?;
         registry::publish(&self.path.join("policy.yaml"), &installed.raw)?;
         registry::publish(&self.path.join("manifest.json"), &installed.manifest)
     }
@@ -265,10 +272,10 @@ pub fn verify(home: &Path, id: &str, original: Option<&Path>) -> Result<(u8, Val
             }
         }
     }
-    if let Some(path) = original {
-        if let Err(component) = checked(path, &entry.assignment.policy_sha256, "original_policy") {
-            mismatches.push(component)
-        }
+    if let Some(path) = original
+        && let Err(component) = checked(path, &entry.assignment.policy_sha256, "original_policy")
+    {
+        mismatches.push(component)
     }
     let valid = mismatches.is_empty();
     let mut result = json!({"schema_version":1,"verified":valid,"run_id":id,"state":entry.state,"mismatches":mismatches});

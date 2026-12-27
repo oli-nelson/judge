@@ -5,11 +5,9 @@ use crate::{
     registry::Installed,
 };
 use serde_json::json;
-use std::{
-    fs,
-    os::unix::fs::{MetadataExt, PermissionsExt},
-    process::Stdio,
-};
+#[cfg(unix)]
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::{fs, process::Stdio};
 
 // Only the approved program and fixed arguments come from the owner. Never
 // execute a program selected from the submitted project or the caller's PATH.
@@ -19,22 +17,23 @@ pub fn collect(
     argv: &[String],
     timeout: u64,
 ) -> Result<Result<Snapshot, &'static str>, Error> {
-    let root = tempfile::tempdir_in("/private/tmp")?;
+    let root = codex::workspace()?;
     let home = root.path().join("home");
     let policy = root.path().join("policy");
     let out = root.path().join("out");
     for d in [&home, &policy, &out] {
         fs::create_dir(d)?
     }
-    let program = policy.join("capture");
+    let program = policy.join(format!("capture{}", std::env::consts::EXE_SUFFIX));
     fs::write(&program, &installed.assets[&input.id])?;
+    #[cfg(unix)]
     fs::set_permissions(&program, fs::Permissions::from_mode(0o500))?;
     let project = &installed.assignment.project;
     if project.canonicalize().map_err(|_| Error::Capture)? != *project {
         return Err(Error::Capture);
     }
     let output = out.join("output.png");
-    let mut access = json!({":minimal":"read",":slash_tmp":"deny"});
+    let mut access = codex::access_rules();
     for (path, mode) in [(project, "read"), (&policy, "read"), (&out, "write")] {
         access[path.to_str().ok_or(Error::Capture)?] = json!(mode);
     }
@@ -43,7 +42,7 @@ pub fn collect(
     )
     .map_err(|_| Error::Capture)?;
     fs::write(home.join("config.toml"), config)?;
-    let mut cmd = codex::sandbox(&home, &policy);
+    let mut cmd = codex::sandbox(&home, &policy)?;
     cmd.arg(&program)
         .args(&argv[1..])
         .env("JUDGE_PROJECT", project)
@@ -51,7 +50,7 @@ pub fn collect(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    codex::run(&mut cmd, timeout).map_err(|e| {
+    codex::run(cmd, timeout).map_err(|e| {
         if matches!(e, Error::Timeout) {
             Error::CaptureTimeout
         } else {
@@ -59,7 +58,17 @@ pub fn collect(
         }
     })?;
     let meta = output.symlink_metadata().map_err(|_| Error::Capture)?;
-    if !meta.is_file() || meta.nlink() != 1 {
+    if !meta.is_file() {
+        return Err(Error::Capture);
+    }
+    #[cfg(unix)]
+    if meta.nlink() != 1 {
+        return Err(Error::Capture);
+    }
+    #[cfg(windows)]
+    if crate::windows::reparse_point(&meta)
+        || !crate::windows::single_link(&fs::File::open(&output).map_err(|_| Error::Capture)?)
+    {
         return Err(Error::Capture);
     }
     match inputs::snapshot(&output, &input.checks) {
