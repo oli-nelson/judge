@@ -7,18 +7,20 @@ criteria**. You define the rules in a YAML policy. The agent submits images,
 text or JSON files to the Judge CLI and gets a `pass`, `fail` or `inconclusive`
 verdict.
 
-Judge checks file requirements locally, then asks your chosen model to
-evaluate the work against the policy.
+You choose which [provider and model](#choose-a-provider) Judge uses as its
+**internal LLM**. Once the files pass local checks, the model reviews them
+against your policy with a **fresh context every time**. Judge leaves out
+the agent's chat history, previous verdicts and earlier feedback, even
+when comparing two saved revisions.
 
 ## Why use Judge?
 
 - **Set the standard once.** Register a policy with an approved screenshot,
   a performance budget or other reference files. Every revision gets the
   same criteria, even when a different agent takes over.
-- **Make it harder for an agent to sway the verdict.** Judge starts each
-  review without the agent's chat history. The agent can submit the requested
-  files through `judge evaluate`, but it can't use that command to rewrite
-  the criteria or substitute its own references.
+- **Make it harder for an agent to sway the verdict.** The agent can submit
+  the requested files through `judge evaluate`, but it can't use that command
+  to change the model, rewrite the criteria or substitute its own references.
 - **Give the agent a stopping point.** Let it revise its work using feedback
   until it passes. You decide how many attempts it gets.
 - **See what changed.** Compare two revisions against the same policy.
