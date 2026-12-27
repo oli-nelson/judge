@@ -18,11 +18,13 @@ when comparing two saved revisions.
 - **Set the standard once.** Register a policy with an approved screenshot,
   a performance budget or other reference files. Every revision gets the
   same criteria, even when a different agent takes over.
+- **Choose what the agent sees.** Publish a reference or a short explanation
+  of a criterion while keeping the detailed grading rule private.
 - **Make it harder for an agent to sway the verdict.** The agent can submit
   the requested files through `judge evaluate`, but it can't use that command
   to change the model, rewrite the criteria or substitute its own references.
 - **Give the agent a stopping point.** Let it revise its work using feedback
-  until it passes. You decide how many attempts it gets.
+  until it passes. Set a retry limit in the agent's instructions if needed.
 - **See what changed.** Compare two revisions against the same policy.
   Judge saves the files, verdict and policy hashes so you can verify which
   version it reviewed.
@@ -43,7 +45,8 @@ From the repository root, ask the agent to adapt the [sample policy](examples/fr
 ```text
 $judge-policy Adapt examples/frame-report.yaml to check a game performance
 report for accurate timings, the costliest GPU pass and a useful next test.
-Keep the frame-report ID and input names. Limit it to five runs.
+Keep the frame-report ID and input names. Publish the budget and a
+short explanation of each check. Keep the detailed accuracy rule private.
 
 Save it as ../bridge-review/policy.yaml with examples/budget.json copied
 beside it. Set an absolute evidence path outside the project. Show me
@@ -59,13 +62,15 @@ judge policy register --file ../bridge-review/policy.yaml --project "$PWD"
 
 ### Improve a report until Judge passes it
 
-In a fresh agent session using the same checkout and Judge registry, give
-the agent a deliberately flawed draft.
+In a fresh session with the same checkout and registry, give the agent a
+deliberately flawed draft. The submission skill uses `judge policy describe`
+to find the required inputs and [public guidance](doc/POLICIES.md#control-what-agents-can-see)
+without calling a model.
 
 ```text
 $judge-submit Use the frame-report policy to review bridge-report.md.
 Start with "The bridge scene is within budget. Water is probably the
-bottleneck." Our p95 frame-time budget is 16.67 ms.
+bottleneck." Read the published budget with --reference budget.
 
 Submit profile=./examples/profile.json and summary=./bridge-report.md.
 On fail, check the feedback against the data, edit only the report and
@@ -135,7 +140,7 @@ Install both bundled skills offline for the current user, then start a fresh
 agent session and [try the demo](#quick-demo-with-agent-skills).
 
 ```sh
-judge skills install
+judge skills install --pretty
 ```
 
 <details>
@@ -153,9 +158,9 @@ Reinstalling identical files is a no-op. Check local edits before using
 `--force`. The skills guide the calling agent and leave the evaluator's
 tool permissions unchanged.
 
-**Upgrading Judge?** This version changes the evaluator fingerprint.
-Review trusted policies and [register them again with `--replace`](doc/POLICIES.md#update-the-assignment).
-Existing evidence remains verifiable.
+If an upgrade changes the evaluator fingerprint, review trusted policies and
+[register them again with `--replace`](doc/POLICIES.md#update-the-assignment).
+Removing the run limit leaves the fingerprint unchanged.
 
 </details>
 
@@ -189,18 +194,54 @@ The remaining commands work in both shells. If you want another provider,
 
 ### Run the performance review yourself
 
-Register the [report policy](examples/frame-report.yaml) and submit the
-profiler data and corrected report. Judge supplies the registered budget.
+Register the [report policy](examples/frame-report.yaml), inspect what the
+agent can see, then submit the profiler data and corrected report. Judge
+supplies the registered frame-time budget.
+
+Add **`--pretty`** before or after a command for a terminal report. The
+policy view separates the files you submit from the references Judge supplies.
 
 ```sh
-judge policy register --file "$JUDGE_HOME/policies/frame-report/policy.yaml" --project "$PWD"
-judge evaluate --policy frame-report --input "profile=$JUDGE_HOME/profile.json" --input "summary=$JUDGE_HOME/summary.md"
+judge --pretty policy register --file "$JUDGE_HOME/policies/frame-report/policy.yaml" --project "$PWD"
+judge policy describe --policy frame-report --reference budget --pretty
+judge evaluate --policy frame-report --input "profile=$JUDGE_HOME/profile.json" --input "summary=$JUDGE_HOME/summary.md" --pretty
 ```
 
-**Check both the exit code and the JSON verdict.** Exit code 0 means the
-evaluation completed. Only `"verdict": "pass"` accepts the work. A `fail`
-calls for a revision and `inconclusive` leaves the decision open. A nonzero
-exit indicates an error. Read `error.code` and keep any `run_id`.
+### Read the result
+
+The verdict comes first. When the policy allows feedback, each criterion
+has its own observation. For example, the flawed draft in the agent demo
+could produce this report.
+
+```text
+✗ FAIL  ·  frame-report
+  File checks passed  ·  Criteria 0/2
+
+  ✗ FAIL  accuracy
+    The bridge took 22.4 ms at p95, above the 16.67 ms budget.
+
+  ✗ FAIL  diagnosis
+    Shadows took 9.2 ms, more than any other GPU pass. The report names water.
+────────────────────────────────────────────────────
+Run ID    run_8d919dce72ea05f8e4615f1917ba8471
+Version   f63616f9e2ca…
+```
+
+Keep the run ID for comparison or verification. The version shows the first
+12 characters of the registered version hash. Reports wrap feedback to the terminal
+width and use color where supported. Set `NO_COLOR=1` to disable color.
+Redirected reports are plain text.
+
+**For automation, omit `--pretty`.** Judge returns JSON with the full
+policy version. Check both the exit code and the verdict. Exit code 0
+means the evaluation completed. Only `"verdict": "pass"` accepts the work.
+A `fail` calls for a revision and `inconclusive` leaves the decision open.
+On a nonzero exit, read `error.code` and keep any `run_id`.
+
+For a [published image](doc/POLICIES.md#retrieve-a-published-reference),
+`--reference` gives you the path to a temporary PNG. Open it in an image
+viewer and delete the copy when finished. Agents can pass `reference.path`
+directly to their image tool.
 
 <details>
 <summary>Compare two image revisions and verify the evidence</summary>
@@ -209,27 +250,36 @@ The [image policy](examples/policy.yaml) checks shape and color against a
 blue circle. Start with an undersized image to see a local failure.
 
 ```sh
-judge policy register --file "$JUDGE_HOME/policies/example/policy.yaml" --project "$PWD"
-judge evaluate --policy example --input "candidate=$JUDGE_HOME/wrong-size.png"
+judge policy register --file "$JUDGE_HOME/policies/example/policy.yaml" --project "$PWD" --pretty
+judge evaluate --policy example --input "candidate=$JUDGE_HOME/wrong-size.png" --pretty
 ```
 
-Judge returns `"checks": "fail"` with a `dimensions` violation before calling
-the model. Now submit two full-size images. Expect a color failure for the
+Judge checks the dimensions locally and tells you how to fix the file.
+
+```text
+✗ FAIL  ·  example
+  File checks failed. The model was skipped.
+
+  × candidate
+    Resize the image to 512 × 384 px.
+```
+
+Now submit two full-size images. Expect a color failure for the
 red circle and a pass for the blue one.
 
 ```sh
-judge evaluate --policy example --input "candidate=$JUDGE_HOME/screenshot.png"
-judge evaluate --policy example --input "candidate=$JUDGE_HOME/match.png"
+judge evaluate --policy example --input "candidate=$JUDGE_HOME/screenshot.png" --pretty
+judge evaluate --policy example --input "candidate=$JUDGE_HOME/match.png" --pretty
 ```
 
 Substitute the two returned run IDs below. Judge compares the saved files in
 random order and maps the answer back to `left` or `right`. It can also return
-`tie` or `inconclusive`. Verification works offline and should return
-`"verified": true` with an empty `mismatches` list.
+`tie` or `inconclusive`. Verification works offline and should show
+`Evidence verified`.
 
 ```sh
-judge compare --policy example --left RED_RUN_ID --right BLUE_RUN_ID
-judge evidence verify --run BLUE_RUN_ID --policy-file "$JUDGE_HOME/policies/example/policy.yaml"
+judge compare --policy example --left RED_RUN_ID --right BLUE_RUN_ID --pretty
+judge evidence verify --run BLUE_RUN_ID --policy-file "$JUDGE_HOME/policies/example/policy.yaml" --pretty
 ```
 
 </details>
@@ -242,8 +292,8 @@ of an indicator together. Swap the files to try a failure. The policy uses
 `verdict_only`, so observations stay in the private evidence.
 
 ```sh
-judge policy register --file "$JUDGE_HOME/policies/states/policy.yaml" --project "$PWD"
-judge evaluate --policy states --input "idle=$JUDGE_HOME/match.png" --input "alert=$JUDGE_HOME/screenshot.png"
+judge policy register --file "$JUDGE_HOME/policies/states/policy.yaml" --project "$PWD" --pretty
+judge evaluate --policy states --input "idle=$JUDGE_HOME/match.png" --input "alert=$JUDGE_HOME/screenshot.png" --pretty
 ```
 
 </details>
@@ -262,25 +312,34 @@ frame beside it as `approved.png`. Replace `EVIDENCE_PATH` with a private absolu
 directory outside the project. The template expects opaque 1920×1080 PNGs.
 
 ```sh
-judge policy register --file ../render-policy/render-quality.yaml --project "$PWD"
+judge policy register --file ../render-policy/render-quality.yaml --project "$PWD" --pretty
 ```
 
 For each new build, capture the same camera angle, time of day and graphics
 preset. The agent submits only the new frame.
 
 ```sh
-judge evaluate --policy render-quality --input frame=./captures/bridge.png
+judge evaluate --policy render-quality --input frame=./captures/bridge.png --pretty
 ```
 
-Check the JSON `verdict` and look under `criteria` to see which visual checks
-failed. See the [policy guide](doc/POLICIES.md) for trusted capture, feedback options
+Read the verdict and the observations for materials, geometry and lighting.
+See the [policy guide](doc/POLICIES.md) for trusted capture, feedback options
 and [combining a screenshot with a report](doc/POLICIES.md#text-and-json-files).
 
 ## Privacy and limitations
 
+Run `judge integrity` to read the plain-text guidance for submitting agents.
+It explains how Judge detects changes to registered policies and saved
+evidence. The command works offline. Remote monitoring
+requires a separate integration.
+
 Only register trusted policies. The provider receives normalized images,
 full document contents and the rubric, even when feedback is restricted.
 Remove secrets before submitting files. Direct API calls may incur charges.
+Judge does not cap evaluations or comparisons. The five-attempt limit in
+the demo is an instruction to the agent. For a hard limit, enforce it in
+the calling script or workflow. [Older policies](doc/POLICIES.md#update-the-assignment)
+continue to work with their previous run limits disabled.
 
 Judge tells the model to ignore instructions embedded in submitted files,
 but prompt injection through a document or screenshot can still influence

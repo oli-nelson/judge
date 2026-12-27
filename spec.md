@@ -62,9 +62,16 @@ judge evaluate --policy theme-pair --input light=./light.png --input dark=./dark
 judge evaluate --policy captured-settings
 ```
 
-Each command writes exactly one JSON object to stdout. Diagnostics go to
+Operational commands default to one JSON object on stdout. The global
+`--pretty` flag renders public results and errors as a terminal report.
+It preserves feedback restrictions, evidence and exit codes. Diagnostics go to
 stderr. The CLI waits for a result. The examples below use short run IDs for
 readability. Real IDs must be opaque and unique.
+
+`judge integrity` prints plain-text guidance for submitting agents and exits
+successfully. It explains policy hashes, evidence review and how to handle
+disputed criteria. It needs no registry, credentials or network.
+Remote review depends on the surrounding project.
 
 ### Evaluation result
 
@@ -118,8 +125,8 @@ run ID and its project revision.
 ## 3. Policy
 
 The owner registers a YAML policy and its assets locally. An assignment binds
-the current OS account and policy ID to one project root, a pinned policy
-version and a run budget. Reject ambiguous bindings. To use the same policy
+the current OS account and policy ID to one project root and a pinned policy
+version. Reject ambiguous bindings. To use the same policy
 for two concurrent projects under one account, register distinct policy IDs.
 Submission commands accept a registered ID and cannot override the project,
 policy fields, instructions or model settings.
@@ -162,7 +169,6 @@ criteria:
 
 confidential: false
 feedback: observations
-max_runs: 20
 ```
 
 Replace `example-vision-model` with a supported model. To collect `screen`
@@ -186,7 +192,10 @@ source:
 | `criteria` | Ordered, nonempty list of unique IDs, input IDs and plain-language requirements. Every criterion is required for acceptance. Earlier criteria have priority in comparisons. |
 | `confidential` | Required boolean. When true, require `verdict_only`, empty MCP and skill lists, and web search disabled. |
 | `feedback` | `observations` permits disclosure of model-visible material. `verdict_only` suppresses criteria, observations and check details. |
-| `max_runs` | Positive integer limiting evaluation and comparison requests combined, per assignment and policy version. |
+
+Judge imposes no limit on the number of evaluations or comparisons. Accept
+and ignore the legacy `max_runs` field. Preserve the original YAML bytes
+for integrity checks, version identity and evidence verification.
 
 Policy files are references. Direct and captured files are candidates.
 Each criterion must reference known inputs including at least one candidate.
@@ -205,7 +214,7 @@ Reject conflicting confidentiality settings. Registration requires owner
 approval to send the rubric and normalized inputs to the model provider and
 to share data with any destinations reachable through enabled tools. If that
 transfer is unacceptable, do not register the policy. Pin the version as
-described in section 7. Submission commands cannot change versions or budgets.
+described in section 7. Submission commands cannot change versions.
 
 ## 4. Trust and input acquisition
 
@@ -214,30 +223,59 @@ evidence outside the agent's working tree. The submission interface limits
 what a caller can request. The sandbox separately restricts the model process.
 
 **Same-account limitation.** Agents sharing an OS account share its filesystem
-permissions and assignment budgets. If they can access Judge's local files
-directly, they may read private evidence or change policies, hashes or counters.
+permissions. If they can access Judge's local files directly, they may
+read private evidence or change policies, hashes or ledger entries.
 Use external filesystem restrictions when those files must be protected.
 Feedback filtering applies to command output only. A local service under a
 separate account could enforce a stronger boundary in a future release.
 
 | Actor | Controls |
 | --- | --- |
-| User | Policy, assets, trusted scripts, backend capabilities, evidence location, assignment and budget. |
+| User | Policy, assets, trusted scripts, backend capabilities, evidence location and assignment. |
 | Agent | Project changes, when to submit, direct input when permitted, and which eligible runs to compare. |
 | Evaluator | Authorization, evidence collection, validation, model requests, verdict calculation and record keeping. |
 | Model | Criterion judgements and observations. Only explicitly enabled capabilities, with no project access. |
 
 ### Submission contract
 
-The owner gives the agent a policy ID and the list of required direct input
-IDs with their file constraints. Submission requires no policy file. Judge
-does not expose reference paths or backend configuration as submission fields.
+The owner gives the agent a policy ID. The agent can inspect the public
+contract without access to the original policy file.
+
+```sh
+judge policy describe --policy frame-report
+judge policy describe --policy frame-report --reference budget
+```
+
+Verify the registered assignment, policy, manifest and assets before returning
+anything. Do not run captures, call the model, reserve a run or write evidence.
+Return the schema version, policy ID and version, required `direct_inputs`,
+visible `inputs` and published `criteria`. Omit internal paths, commands,
+provider configuration, capabilities and previous results.
+
+- Always list direct input IDs. Show their checks unless `public: false`.
+- Hide policy and capture inputs unless the input has `public: true`. For
+  published inputs, show the ID, source type and checks. Only published
+  policy inputs permit retrieval of content.
+- For each criterion, allow nonempty `public` and/or `private` text. Accept
+  `requirement` as a legacy alias for `private` and reject both aliases
+  together. Describe only criteria with public text, returning that text
+  as `requirement`, the criterion ID and only visible input IDs.
+- Grade with the complete private rule if present, otherwise the public
+  rule. Preserve all criterion inputs for evaluation and comparison.
+  Visibility controls description independently of result feedback.
 
 ### Policy files
 
 Resolve each `policy` input from the pinned version. Verify its bytes
-before use. The agent cannot replace these files or request their contents
-through the CLI. The selected model receives normalized images and full text.
+before use. The agent cannot replace these files during submission.
+Only `--reference ID` adds a `reference` object containing the requested
+published input's ID and format. Return full documents as `text`. For images,
+save a normalized PNG in a fresh system temporary directory and return its
+absolute `path` and viewing instructions. The copy must remain available after
+the command exits and be independent of the registry. Return the same
+invalid-request error for unknown, hidden, direct
+and capture IDs. The evaluator receives all required files regardless of
+their visibility.
 
 ### Direct submission
 
@@ -358,11 +396,9 @@ a live request. Never select another provider on failure.
 
 Authorize the caller and verify the pinned policy before using its settings.
 Validate arguments and comparison IDs before reserving a run. Create a durable
-`pending` record and charge one budget slot in the same local registry
-transaction before doing capture or model work (section 7). Each admitted
-request consumes one slot, including failed checks, timeouts and provider
-errors. Interrupted runs keep their charge. Invalid requests and denied
-requests consume none. Do not retry automatically in v0.1.
+`pending` record in the local registry before doing capture or model work
+(section 7). Preserve a separate record for every attempt, including failed
+checks, timeouts and provider errors. Do not retry automatically in v0.1.
 
 ### Deterministic checks
 
@@ -471,7 +507,7 @@ Each run leaves `pending` exactly once.
 | --- | --- | --- |
 | `completed` | Evidence committed and digest registered with a verdict. | Return the verdict, including `fail`, `tie` or `inconclusive`. |
 | `failed` | A technical error prevented a verdict. | Record the error and retain available evidence. |
-| `interrupted` | The process exited before finalizing its run. | Keep the charge and quarantine any uncommitted evidence. |
+| `interrupted` | The process exited before finalizing its run. | Quarantine any uncommitted evidence. |
 
 On subsequent evaluator invocations, attempt to acquire each pending run's
 lock without blocking. Skip locked runs. After acquiring a lock, recheck
@@ -525,17 +561,28 @@ data and the registry.
 ## 8. Command results
 
 Verdicts are valid results even when a candidate fails. Callers must inspect
-the JSON verdict before treating an evaluation as accepted.
+the verdict before treating an evaluation as accepted.
+
+Accept `--pretty` before or after a subcommand. Render only fields from the
+filtered public response. Lead with the verdict, group policy inputs by
+source and explain failed checks when feedback permits. Keep run IDs intact.
+Show the first 12 characters of the version hash followed by an ellipsis.
+The default JSON response remains the contract for automated consumers.
+
+Wrap feedback to fit the terminal. Distinguish outcomes with text and
+symbols even when color is unavailable. Suppress styling on redirected
+output and when `NO_COLOR` is set. Prevent terminal control sequences from
+model and document content from reaching the display.
 
 | Exit code | Meaning |
 | --- | --- |
-| `0` | Completed with a verdict, including `fail`, `tie` and `inconclusive`, or successful installation or verification. |
+| `0` | Completed with a verdict, including `fail`, `tie` and `inconclusive`, or successful registration, description, installation or verification. |
 | `2` | Invalid arguments, input mode, comparison selection or installation conflict. |
-| `3` | Policy unavailable, permission denied or budget exhausted. |
+| `3` | Policy unavailable, permission denied or assignment conflict. |
 | `4` | Capture, backend, evidence, integrity, installation, response validation or internal failure. |
 
 Errors contain `schema_version`, an `error` object with a stable `code` and
-safe `message`, and a `run_id` if a slot was reserved. Omit `verdict`.
+safe `message`, and a `run_id` if a run was reserved. Omit `verdict`.
 
 ```json
 {
@@ -580,8 +627,8 @@ judge skills install judge-policy --scope user
 
 | Skill | When to use it | Required guidance |
 | --- | --- | --- |
-| `judge-policy` | An owner wants to create or revise a Judge policy. | Draft YAML with named files, check constraints, criterion priorities, backend permissions, evidence location and feedback. Include a working example and a submission command. Explain which inputs remain private. Leave registration and assignment changes to an authorized owner. |
-| `judge-submit` | An agent wants its own work evaluated or compared. | Use the assigned policy ID and public input names. Supply only direct files, parse JSON, distinguish errors from verdicts, retain run IDs alongside revisions and compare eligible runs. Respect the budget and report the accepted run or remaining discrepancies. |
+| `judge-policy` | An owner wants to create or revise a Judge policy. | Draft YAML with named files, check constraints, criterion priorities, backend permissions, evidence location and feedback. Include a working example and a submission command. Explain public references, public guidance and private grading rules. Leave registration and assignment changes to an authorized owner. |
+| `judge-submit` | An agent wants its own work evaluated or compared. | Use `policy describe` to discover required inputs and public guidance. Supply only direct files, parse JSON, distinguish errors from verdicts, retain run IDs alongside revisions and compare eligible runs. Follow the user's stopping instructions and report the accepted run or remaining discrepancies. |
 
 Use [Codex skill discovery directories](https://developers.openai.com/codex/skills/).
 User scope defaults to `$HOME/.agents/skills`. Project scope uses
@@ -595,7 +642,7 @@ Install offline. Report the name, version, destination and status of each
 skill as JSON. Identical installations are a successful no-op. Refuse to
 overwrite differing content unless `--force` is supplied. Never follow a
 symlink out of the selected directory or change unrelated skills. Installation
-requires no model call, policy assignment or run budget.
+requires no model call or policy assignment.
 
 ## 10. Validation plan
 
@@ -616,6 +663,8 @@ disagreements before choosing a model or setting release thresholds.
 
 - The example policy loads its installed reference and accepts exactly one
   named direct file. Reject missing, duplicate, unknown and overridden inputs.
+- Verify the public view omits private criteria, hidden input IDs and internal
+  settings. Verify public-only fallback and private overrides in both operations.
 - A mixed policy accepts direct and captured files together. Reordering
   arguments preserves labels. A single invalid file prevents a model call.
 - Two multi-file runs keep all variants together during A/B randomization.
@@ -633,11 +682,14 @@ disagreements before choosing a model or setting release thresholds.
   a model timeout each leave a record when storage is available.
 - Interrupt a process after reservation and again in a separate run after
   evidence publication but before digest registration. Recover both runs as
-  interrupted, retain both charges, reject comparisons and leave a concurrent
-  live run untouched. Repeating recovery must not change the budget.
+  interrupted, reject comparisons and leave a concurrent live run untouched.
+  Repeating recovery must preserve those states.
 - Test both skill scopes, single and combined installs, repeated installs,
   conflict protection and skill discovery in a fresh calling session.
   Installing the skills must leave the evaluator's default permissions intact.
+- Test terminal and redirected reports, narrow widths, errors, feedback
+  restrictions and untrusted escape sequences. Verify that changing the
+  display leaves exit codes and saved evidence unchanged.
 - A renamed JPEG cannot pass a PNG-only policy. Wrong dimensions, corrupt
   data and forbidden transparency fail before any model request.
 - Reject malformed JSON, invalid UTF-8, NUL bytes and oversize inputs locally.
@@ -658,7 +710,8 @@ disagreements before choosing a model or setting release thresholds.
 - Two identical submissions tie. Two failing candidates can still have a winner.
 - A comparison uses saved evidence even after the project changes. A run
   from another assignment or policy version is rejected.
-- Concurrent requests cannot exceed the budget. Submission commands cannot
+- Concurrent requests receive distinct run IDs. Confirm that reaching a legacy
+  run limit cannot block evaluations or comparisons. Submission commands cannot
   change installed assets, read private records or reset the counter.
 - Reject confidential policies enabling observations, MCP, skills or search.
   Use an image requesting disclosure and a valid model response containing

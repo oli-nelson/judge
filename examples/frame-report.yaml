@@ -2,6 +2,7 @@ schema_version: 1
 id: frame-report
 inputs:
   - id: budget
+    public: true
     source: {type: policy, path: budget.json}
     checks: {formats: [json], max_bytes: 4096}
   - id: profile
@@ -20,16 +21,16 @@ evidence:
 criteria:
   - id: accuracy
     inputs: [budget, profile, summary]
-    requirement: >-
+    public: Report the scene's p95 frame time and compare it with the budget.
+    private: >-
       The summary must name the profiled scene, report its p95 frame time
       in milliseconds and correctly state whether it exceeds the budget
       for that scene. Fail if any of these facts are missing or wrong.
   - id: diagnosis
     inputs: [profile, summary]
-    requirement: >-
+    public: >-
       The summary must identify the most expensive GPU pass by name and
       suggest one relevant investigation. Fail if it presents a suspected
       cause as a measured fact.
 confidential: false
 feedback: observations
-max_runs: 20

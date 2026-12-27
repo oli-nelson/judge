@@ -104,7 +104,27 @@ impl ModelBackend for ReportModel {
         assert!(!r.prompt.contains("private.md"));
         let data: Value = serde_json::from_str(r.prompt.lines().last().unwrap()).unwrap();
         let inputs = data["inputs"].as_array().unwrap();
-        assert_eq!(data["criteria"].as_array().unwrap().len(), 2);
+        // This backend checks both evaluation and blind comparison prompts.
+        let criteria = data["criteria"].as_array().unwrap();
+        assert_eq!(criteria.len(), 2);
+        assert!(
+            criteria[0]["requirement"]
+                .as_str()
+                .unwrap()
+                .starts_with("The summary must name")
+        );
+        assert!(!r.prompt.contains("Report the scene's p95"));
+        assert!(
+            criteria[1]["requirement"]
+                .as_str()
+                .unwrap()
+                .starts_with("The summary must identify")
+        );
+        assert!(
+            criteria
+                .iter()
+                .all(|c| c.get("public").is_none() && c.get("private").is_none())
+        );
         assert_eq!(
             inputs[0],
             json!({"id":"budget","role":"reference","format":"json","text":BUDGET})

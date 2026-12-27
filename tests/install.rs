@@ -28,6 +28,10 @@ fn install_offline_under_both_scopes() {
         serde_json::from_slice(&fs::read(author.join("policy.schema.json")).unwrap()).unwrap();
     assert_eq!(schema["properties"]["schema_version"]["const"], 1);
     assert!(author.join("example.yaml").is_file());
+    let submit = fs::read_to_string(user.join("judge-submit/SKILL.md")).unwrap();
+    assert!(submit.contains("judge integrity"));
+    assert!(submit.contains("judge policy describe"));
+    assert!(submit.contains("reference.path"));
     assert_eq!(install(root, &[], 0)["skills"][1]["status"], "unchanged");
     install(root, &["judge-submit", "--scope", "project"], 0);
     let project = root.join(".agents/skills");

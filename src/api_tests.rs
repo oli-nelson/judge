@@ -146,8 +146,7 @@ fn api_evaluation_and_comparison_over_loopback() {
         let yaml = std::fs::read_to_string(&source)
             .unwrap()
             .replace("codex-cli", name)
-            .replace("gpt-6.2-sol", "test-model")
-            .replace("max_runs: 1", "max_runs: 3");
+            .replace("gpt-6.2-sol", "test-model");
         std::fs::write(&source, yaml).unwrap();
         let registration = registry::register(
             home,

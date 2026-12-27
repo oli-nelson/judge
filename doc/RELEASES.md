@@ -79,7 +79,10 @@ and a timed-out capture leaves no child process running.
 
 Extract the actual archive, check `judge --version`, install a skill in a
 temporary project, then follow the [quickstart](../README.md#try-it) with
-synthetic inputs. Confirm a local failure, a live visual pass and failure,
+synthetic inputs. Check the [terminal report](../README.md#read-the-result)
+with `--pretty` in a narrow terminal and with output redirected. Check that
+the redirected report contains no color escapes and that omitting the flag
+returns JSON. Confirm a local failure, a live visual pass and failure,
 two-file evaluation, comparison and evidence verification. Live evaluations
 use the selected account. Verify new providers with approved test data and credentials before relying on them. API usage may be billable. A green build alone cannot certify these checks.
 

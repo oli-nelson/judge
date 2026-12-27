@@ -53,17 +53,18 @@ demo variables from the quickstart. Add `--replace` only if you intend to
 change an existing assignment.
 
 ```sh
-judge policy register --file "$JUDGE_HOME/policies/example/policy.yaml" --project "$PWD"
-judge evaluate --policy example --input "candidate=$JUDGE_HOME/wrong-size.png"
+judge policy register --file "$JUDGE_HOME/policies/example/policy.yaml" --project "$PWD" --pretty
+judge evaluate --policy example --input "candidate=$JUDGE_HOME/wrong-size.png" --pretty
 ```
 
-The second command should return a dimension failure without contacting a
-model. It still consumes a run. With credentials configured, the following
+The [terminal report](../README.md#read-the-result) should suggest resizing
+the image to 512 × 384 px. Judge skips the model and records the failed check.
+With credentials configured, the following
 submits the rubric, reference and matching candidate to the selected provider.
 **API requests can incur charges.**
 
 ```sh
-judge evaluate --policy example --input "candidate=$JUDGE_HOME/match.png"
+judge evaluate --policy example --input "candidate=$JUDGE_HOME/match.png" --pretty
 ```
 
 Registration checks local configuration, not account access. Treat registration

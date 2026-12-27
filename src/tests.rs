@@ -28,12 +28,10 @@ pub(crate) fn setup(confidential: bool) -> (TempDir, String) {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("policies/example");
     fs::create_dir_all(&dir).unwrap();
-    let mut yaml = include_str!("../examples/policy.yaml")
-        .replace(
-            "EVIDENCE_PATH",
-            &serde_json::to_string(&temp.path().join("runs")).unwrap(),
-        )
-        .replace("max_runs: 20", "max_runs: 1");
+    let mut yaml = include_str!("../examples/policy.yaml").replace(
+        "EVIDENCE_PATH",
+        &serde_json::to_string(&temp.path().join("runs")).unwrap(),
+    );
     if confidential {
         yaml = yaml
             .replace("confidential: false", "confidential: true")
@@ -84,10 +82,6 @@ fn feedback_filter_preserves_private_record_and_policy_hash() {
         record["result"]["criteria"][0]["observation"],
         "private test phrase"
     );
-    assert!(matches!(
-        evaluate(dir.path(), "example", std::slice::from_ref(&input), &Stub),
-        Err(Error::Budget)
-    ));
 }
 
 #[test]
@@ -177,22 +171,23 @@ fn validate_each_criterion_once_and_prioritize_failures() {
 }
 
 #[test]
-fn concurrent_budget() {
+fn concurrent_runs_all_get_distinct_ledger_entries() {
     let (dir, _) = setup(false);
-    let mut installed = registry::load(dir.path(), "example", &Stub).unwrap();
-    installed.policy.max_runs = 2;
-    std::thread::scope(|s| {
+    let installed = registry::load(dir.path(), "example", &Stub).unwrap();
+    let runs = std::thread::scope(|s| {
         let jobs: Vec<_> = (0..8)
             .map(|_| s.spawn(|| evidence::reserve(&installed)))
             .collect();
-        assert_eq!(
-            jobs.into_iter()
-                .map(|j| j.join().unwrap())
-                .filter(Result::is_ok)
-                .count(),
-            2
-        );
-    })
+        jobs.into_iter()
+            .map(|j| j.join().unwrap().unwrap())
+            .collect::<Vec<_>>()
+    });
+    let ledger: Value =
+        serde_json::from_slice(&fs::read(dir.path().join("ledger.json")).unwrap()).unwrap();
+    assert_eq!(ledger.as_object().unwrap().len(), runs.len());
+    for run in &runs {
+        assert_eq!(ledger[&run.id]["state"], "pending");
+    }
 }
 
 #[test]
@@ -349,8 +344,7 @@ fn detect_changes_in_original_installed_and_saved_files() {
 fn recovery_skips_live_runs_and_never_promotes_orphans() {
     let (dir, _) = setup(false);
     let home = dir.path();
-    let mut installed = registry::load(home, "example", &Stub).unwrap();
-    installed.policy.max_runs = 3;
+    let installed = registry::load(home, "example", &Stub).unwrap();
     let live = evidence::reserve(&installed).unwrap();
     let early = evidence::reserve(&installed).unwrap().id.clone();
     let late = evidence::reserve(&installed).unwrap();
@@ -367,7 +361,8 @@ fn recovery_skips_live_runs_and_never_promotes_orphans() {
         evidence::verify(home, &live.id, None).unwrap().1["state"],
         "pending"
     );
-    assert!(matches!(evidence::reserve(&installed), Err(Error::Budget)));
+    let next = evidence::reserve(&installed).unwrap();
+    assert_ne!(next.id, live.id);
 }
 
 #[test]
@@ -422,7 +417,6 @@ fn compare_saved_candidates_and_detect_corrupt_dependencies() {
     }
     let (dir, input) = setup(false);
     let home = dir.path();
-    edit_policy(home, |s| s.replace("max_runs: 1", "max_runs: 10")).unwrap();
     let evaluate_once = || {
         evaluate(home, "example", std::slice::from_ref(&input), &Model)
             .unwrap()
@@ -464,13 +458,15 @@ fn compare_saved_candidates_and_detect_corrupt_dependencies() {
 }
 
 #[test]
-fn confidential_tie_skips_backend() {
+fn legacy_limit_does_not_block_evaluations_or_confidential_comparisons() {
     let (dir, input) = setup(true);
     let home = dir.path();
-    edit_policy(home, |s| s.replace("max_runs: 1", "max_runs: 3")).unwrap();
+    let registration = edit_policy(home, |s| s + "\nmax_runs: 1\n").unwrap();
     let args = [input];
     let l = evaluate(home, "example", &args, &Stub).unwrap().1;
     let r = evaluate(home, "example", &args, &Stub).unwrap().1;
+    assert_ne!(l["run_id"], r["run_id"]);
+    assert_eq!(r["policy_version"], registration["policy_version"]);
     let result = compare::compare(
         home,
         "example",
@@ -482,10 +478,14 @@ fn confidential_tie_skips_backend() {
     .1;
     assert_eq!(result["verdict"], "tie");
     assert!(result.get("observation").is_none());
-    assert!(matches!(
-        evaluate(home, "example", &args, &Stub),
-        Err(Error::Budget)
-    ));
+    for run in [&l, &r, &result] {
+        assert_eq!(
+            evidence::verify(home, run["run_id"].as_str().unwrap(), None)
+                .unwrap()
+                .0,
+            0
+        );
+    }
 }
 
 #[test]
@@ -723,3 +723,79 @@ fn changing_an_installed_cli_invalidates_the_policy_snapshot() {
 
 #[path = "document_tests.rs"]
 mod documents;
+
+#[test]
+fn criterion_disclosures_are_explicit_and_unambiguous() {
+    let parse = |fields: &str| {
+        serde_yaml::from_str::<policy::Criterion>(&format!("id: rule\ninputs: [file]\n{fields}"))
+    };
+    for bad in [
+        "",
+        "public: false",
+        "private: true",
+        "public: null",
+        "private: ''",
+        "public: '  '\nprivate: grade",
+        "public: tip\nprivate: ''",
+        "requirement: old\nprivate: new",
+        "public: tip\npublic: second",
+        "public: tip\nprivat: typo",
+    ] {
+        assert!(parse(bad).is_err(), "{bad}");
+    }
+    for fields in [
+        "private: actual",
+        "requirement: actual",
+        "public: actual",
+        "public: hint\nprivate: actual",
+        "public: hint\nrequirement: actual",
+    ] {
+        let rule = parse(fields).unwrap();
+        assert_eq!(
+            json!(rule),
+            json!({"id":"rule","inputs":["file"],"requirement":"actual"})
+        );
+    }
+}
+
+#[test]
+fn public_reference_is_normalized_and_capture_code_is_never_disclosed() {
+    let (dir, _) = setup(false);
+    let home = dir.path();
+    let bundle = home.join("policies/example");
+    fs::write(bundle.join("secret-script"), "must never run").unwrap();
+    edit_policy(home, |yaml| {
+        yaml.replace("    source:", "    public: true\n    source:")
+            .replace(
+                "{type: direct}",
+                "{type: capture, command: [secret-script, secret-arg], timeout_seconds: 2}",
+            )
+    })
+    .unwrap();
+    let installed = registry::load(home, "example", &Stub).unwrap();
+    let view = describe::public_view(&installed, Some("reference")).unwrap();
+    assert_eq!(view["direct_inputs"], json!([]));
+    assert_eq!(view["inputs"][1]["source"], "capture");
+    assert!(!view.to_string().contains("secret"));
+    assert!(!view.to_string().contains("reference.png"));
+    assert_eq!(view["reference"]["format"], "png");
+    let path = Path::new(view["reference"]["path"].as_str().unwrap());
+    assert!(!path.starts_with(home));
+    let bytes = fs::read(path).unwrap();
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(path.parent().unwrap()).unwrap();
+    assert_eq!(
+        bytes,
+        inputs::snapshot(
+            &bundle.join("reference.png"),
+            &installed.policy.inputs[0].checks
+        )
+        .unwrap()
+        .bytes
+    );
+    assert!(matches!(
+        describe::public_view(&installed, Some("candidate")),
+        Err(Error::Args)
+    ));
+    assert!(!home.join("ledger.json").exists());
+}

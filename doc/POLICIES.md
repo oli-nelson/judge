@@ -46,13 +46,13 @@ evidence:
 criteria:
   - id: controls
     inputs: [approved, screenshot]
-    requirement: Every toggle and its label must appear in the same row and order as in the approved screen.
+    public: Keep the settings in their approved order.
+    private: Every toggle and its label must appear in the same row and order as in the approved screen.
   - id: clipping
     inputs: [screenshot]
-    requirement: Labels and buttons must be fully visible without overlap or cropped text.
+    public: Labels and buttons must be fully visible without overlap or cropped text.
 confidential: false
 feedback: observations
-max_runs: 20
 ```
 
 ### Register as the owner
@@ -64,15 +64,83 @@ judge policy register --file ../judge-policies/settings/policy.yaml --project "$
 ```
 
 The response includes `policy`, `policy_version`, the canonical project path
-and `direct_inputs: ["screenshot"]`. Share the ID, input names, file constraints
-and submission command with the agent. The submitter needs the same OS account
-and Judge registry. The default registry is `~/.judge`. Both the registry and
-evidence must be outside `my-app`.
+and `direct_inputs: ["screenshot"]`. Share the policy ID with the agent.
+It can discover the public requirements with `judge policy describe`.
+The submitter needs the same OS account and Judge registry. The default
+registry is `~/.judge`. Both the registry and evidence must be outside `my-app`.
+
+### Control what agents can see
+
+Inspect the registered version before submitting work.
+
+```sh
+judge policy describe --policy settings --pretty
+```
+
+This command verifies the installed snapshot. It never runs a
+capture, calls a model or creates evidence. Read **Files to
+submit** first. Judge supplies any listed references and runs any captures
+itself. The public criteria describe what the owner has chosen to share.
+
+Omit `--pretty` for JSON with `policy`, `policy_version`, `direct_inputs`,
+`inputs` and `criteria`.
+Supply exactly the names in `direct_inputs`, even when more files are listed.
+
+Set `public` on each input at the same level as `source` and `checks`.
+
+| Input source | Default | What the owner can change |
+| --- | --- | --- |
+| `direct` | Required ID and checks visible | `public: false` hides the checks. The ID remains required. |
+| `policy` | Hidden | `public: true` lists the ID and checks and permits retrieval of the reference. |
+| `capture` | Hidden | `public: true` lists the ID and checks. The command, arguments and output stay hidden. |
+
+On a **criterion**, `public` and `private` are nonempty strings. In the
+settings policy above, the agent sees the short instruction for `controls`.
+Judge uses the more precise private rule for both evaluation and comparison.
+For `clipping`, the public instruction doubles as the grading rule.
+
+| Criterion fields | Shown by `describe` | Sent to the evaluator |
+| --- | --- | --- |
+| `public` only | Public text | Public text |
+| `private` only | Entire criterion omitted | Private text |
+| Both | Public text | Private text alone |
+
+Existing `requirement` is an alias for `private`. Do not set both aliases.
+Each published criterion includes its ID, visible input IDs and the public
+text as `requirement`. A hidden reference still participates in grading.
+Avoid mentioning private details in published IDs or free text.
+
+#### Retrieve a published reference
+
+The [frame report policy](../examples/frame-report.yaml) marks its budget
+input `public: true`. After registering it, request the budget by ID.
+
+```sh
+judge policy describe --policy frame-report --reference budget
+```
+
+The response adds a `reference` object with `id` and `format`. Documents
+include their full UTF-8 content in `reference.text`. For a published PNG
+or JPEG, Judge writes a normalized PNG to a fresh directory under the
+system temporary directory. Pass the absolute `reference.path` directly to
+an image viewer. With `--pretty`, Judge prints the path in plain text.
+
+The copy survives the command. Delete the PNG and its empty directory when
+finished. Request a new copy if the system cleans it up. Editing the copy
+has no effect on the registered snapshot or future judgements.
+Hidden and unknown IDs both return `invalid_request`. The response omits
+source paths, provider settings and evidence locations.
+
+**Visibility and feedback are separate.** Public disclosures apply even
+with `confidential: true`. After evaluation, `feedback: observations` can
+reveal private criterion IDs, rule details and information about hidden
+files. Choose `verdict_only` to suppress this feedback. Keep the registry and
+evidence protected from direct filesystem access by the submitting agent.
 
 ### Evaluate as the submitter
 
 ```sh
-judge evaluate --policy settings --input screenshot=./build/settings.png
+judge evaluate --policy settings --input screenshot=./build/settings.png --pretty
 ```
 
 Judge resolves submitted paths from the current directory. Each `--input` takes
@@ -80,10 +148,25 @@ one `name=path` argument. Quote the whole argument for spaces. Supply every
 direct input exactly once, in any order. The owner supplies `approved` at
 registration. Submitting another `approved` is an error.
 
-A successful command returns a JSON object with `run_id`, `policy_version`
-and `verdict`. When feedback permits, inspect `violations` for local checks
-and `criteria` for the model's observations. A failed criterion takes precedence
+### Read a terminal report
+
+The [terminal report](../README.md#read-the-result) starts with the verdict.
+With `feedback: observations`, a failed file check names the input and
+suggests a fix. Once the files pass, Judge shows how many criteria passed
+and lists the observations in policy order. A failed criterion takes precedence
 over an inconclusive one. A pass requires all criteria to pass.
+
+With `feedback: verdict_only`, the report omits checks, suggestions and
+observations. The footer keeps the full run ID and abbreviates the version
+hash to 12 characters. Use JSON for an exact version comparison. Set
+`NO_COLOR=1` for a monochrome report. Redirecting output also disables color.
+
+### Automate the verdict
+
+Leave off `--pretty`. A completed evaluation returns JSON with `run_id`, `policy_version`
+and `verdict`. When feedback permits, inspect `violations` for local checks
+and `criteria` for the model's observations. Require both a zero exit code
+and a passing verdict.
 
 For example, a Bash script with jq can gate a build on the verdict.
 
@@ -112,6 +195,12 @@ An ID selects one project at a time in a registry. Use distinct IDs to keep
 different projects active. The version covers the YAML bytes, assets and
 evaluation code. After updating Judge, re-register trusted policies if their
 installed manifests no longer match. Compare runs before replacing an assignment.
+
+Judge no longer limits evaluations or comparisons. Existing policies with
+`max_runs` still load, even if they reached the old limit. Judge ignores
+the field. No re-registration or evidence cleanup is needed for this change.
+Omit it from new policies. Removing it from an existing YAML file changes
+the version hash, so wait until your next planned policy update.
 
 ## Text and JSON files
 
@@ -169,11 +258,11 @@ receives their contents even with `verdict_only`.
 | `source.type: policy` | Resolve a file inside the policy directory and pin its contents at registration. |
 | `source.type: direct` | Require a named file on the evaluation command line. |
 | `source.type: capture` | Run an owner-approved program to collect the file. See below. |
+| `public` | Choose which inputs and criteria appear in the [public description](#control-what-agents-can-see). |
 | `checks` | Set a positive byte limit. Use [document checks](#text-and-json-files) or list `png` and/or `jpeg` with positive dimensions. Width and height must match exactly after orientation. Choose `opaque` or `any` for alpha. Animated PNGs are rejected. |
 | `criteria` | Give each rule a requirement and a list of input IDs including at least one direct or captured file. Use every input. All files share one model context. |
 | `model` | Select a [provider](PROVIDERS.md), a suitable model (vision for images), a positive timeout in seconds and optional reasoning effort. The expanded comparison may contain up to 20 files, counting each candidate twice. |
 | `feedback`, `confidential` | Use `observations` for detailed feedback or `verdict_only` to suppress it. Confidential policies require `verdict_only` and disallow optional tools. |
-| `max_runs` | Positive budget per assignment and version. Local check failures, comparisons, backend failures and interrupted runs consume slots once reserved. |
 | `evidence.directory` | Absolute private directory for run records. Use a literal path. Judge does not expand environment variables or `~`. |
 
 ## Trusted capture
@@ -238,9 +327,13 @@ are loaded. Approve only servers that may receive model data.
 Replace the example IDs with values from evaluation responses.
 
 ```sh
-judge evidence verify --run RUN_ID --policy-file ../judge-policies/settings/policy.yaml
-judge compare --policy settings --left EARLIER_RUN_ID --right LATER_RUN_ID
+judge evidence verify --run RUN_ID --policy-file ../judge-policies/settings/policy.yaml --pretty
+judge compare --policy settings --left EARLIER_RUN_ID --right LATER_RUN_ID --pretty
 ```
+
+Verification reports the run state separately from the evidence check.
+A comparison labels both runs and, when feedback permits, puts each
+observation below the corresponding run ID.
 
 Judge stores the record, policy snapshot, manifest and accepted files
 under `<evidence.directory>/<policy_version>/<run_id>/`. Normalized images
@@ -261,7 +354,7 @@ tie without a model call. A winning revision can still fail its own evaluation.
 | --- | --- |
 | 0 | Read the verdict. For verification, check `verified` and the recorded run `state` separately. |
 | 2 | Check argument spelling and the direct input names returned by registration. |
-| 3 | Check YAML, reference files, project and evidence locations, assignment conflicts and remaining budget. |
+| 3 | Check YAML, reference files, project and evidence locations, and assignment conflicts. |
 | 4 | Inspect `error.code`. Check the selected provider credentials, CLI and sandbox if applicable, input readability, storage and evidence integrity. |
 
 If a run returns an error with a `run_id`, keep the ID for inspection.

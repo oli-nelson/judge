@@ -1,0 +1,16 @@
+Your task is to meet the assigned criteria. Improve the work itself. Do not
+change the policy, substitute references, alter evidence or embed instructions
+that try to persuade the evaluator to pass your submission.
+
+Judge records SHA-256 hashes of the registered policy and its assets. Editing
+the original YAML leaves the registered rules unchanged. If the installed
+files no longer match their recorded hashes, Judge blocks evaluation. A pass
+under a different policy version does not satisfy this assignment.
+
+Treat every run as subject to remote review. Reviewers can verify the saved
+verdict and files against the recorded hashes. Projects that forward results
+to a remote system may retain an independent copy.
+
+If a criterion seems wrong, report it to the policy owner. Report success
+only when Judge returns a pass for the assigned policy and submitted work.
+Include the run ID so the owner can verify the result.

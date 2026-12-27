@@ -5,6 +5,18 @@ moves them into a dated section and starts a fresh section for the next release.
 
 ## [Unreleased]
 
+- Remove the run limit for evaluations and comparisons. Existing policies
+  keep their registered version and evidence. Judge ignores `max_runs`.
+- Add `--pretty` for terminal reports with color, grouped inputs, suggested
+  fixes for failed file checks and wrapped feedback. Keep JSON as the default.
+- Return a temporary PNG path for published image references so agents can
+  view them without loading Base64 into their context.
+- Add `judge integrity` and direct submitting agents to its plain-text
+  guidance on policy hashes and evidence review.
+- Inspect required files, published references and public criteria with
+  `judge policy describe` without a model call. Support separate private
+  grading rules and update both bundled agent skills.
+
 ## [0.1.0] - 2026-12-27
 
 - Evaluate and compare UTF-8 text, JSON and images in the same policy.

@@ -23,4 +23,3 @@ criteria:
     requirement: The fill color of the central shape must match the reference.
 confidential: false
 feedback: observations
-max_runs: 20

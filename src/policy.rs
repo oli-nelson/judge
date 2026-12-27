@@ -14,7 +14,9 @@ pub struct Policy {
     pub evidence: Evidence,
     pub confidential: bool,
     pub feedback: Feedback,
-    pub max_runs: u32,
+    // Keep registered v1 snapshots readable without rewriting their hashed YAML.
+    #[serde(rename = "max_runs")]
+    _legacy_max_runs: Option<std::num::NonZeroU32>,
 }
 
 #[derive(Deserialize)]
@@ -36,6 +38,14 @@ pub struct Input {
     pub id: String,
     pub source: Source,
     pub checks: Checks,
+    pub public: Option<bool>,
+}
+
+impl Input {
+    pub fn is_public(&self) -> bool {
+        self.public
+            .unwrap_or(matches!(self.source, Source::Direct {}))
+    }
 }
 
 #[derive(Deserialize)]
@@ -51,7 +61,7 @@ pub enum Source {
     },
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Checks {
     Image {
@@ -116,19 +126,58 @@ impl Checks {
     }
 }
 
-#[derive(Deserialize, PartialEq)]
+#[derive(Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Alpha {
     Opaque,
     Any,
 }
 
+// Both evaluation and comparison serialize only the effective grading rule.
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(try_from = "CriterionSpec")]
 pub struct Criterion {
     pub id: String,
     pub inputs: Vec<String>,
     pub requirement: String,
+    #[serde(skip_serializing)]
+    pub public: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CriterionSpec {
+    id: String,
+    inputs: Vec<String>,
+    #[serde(default, deserialize_with = "criterion_text")]
+    public: Option<String>,
+    #[serde(default, alias = "requirement", deserialize_with = "criterion_text")]
+    private: Option<String>,
+}
+
+// Reject booleans such as `public: false` instead of publishing them as prose.
+fn criterion_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    match serde_json::Value::deserialize(d)? {
+        serde_json::Value::String(text) if !text.trim().is_empty() => Ok(Some(text)),
+        _ => Err(serde::de::Error::custom("expected nonempty criterion text")),
+    }
+}
+
+impl TryFrom<CriterionSpec> for Criterion {
+    type Error = &'static str;
+
+    fn try_from(spec: CriterionSpec) -> Result<Self, Self::Error> {
+        let requirement = spec
+            .private
+            .or_else(|| spec.public.clone())
+            .ok_or("missing grading rule")?;
+        Ok(Self {
+            id: spec.id,
+            inputs: spec.inputs,
+            requirement,
+            public: spec.public,
+        })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,7 +249,6 @@ impl Policy {
         let caps = &self.model.capabilities;
         if self.schema_version != 1
             || !valid_id(&self.id)
-            || self.max_runs == 0
             || !self.evidence.directory.is_absolute()
             || self.model.name.is_empty()
             || self.model.name.len() > 200

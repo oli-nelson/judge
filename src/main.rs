@@ -3,10 +3,12 @@ mod capture;
 mod cli;
 mod codex;
 mod compare;
+mod describe;
 mod engine;
 mod evidence;
 mod inputs;
 mod policy;
+mod pretty;
 mod providers;
 mod registry;
 mod skills;
@@ -27,7 +29,18 @@ use std::{
 
 #[derive(Parser)]
 #[command(version, about)]
+struct Args {
+    /// Show a terminal report instead of JSON. Set NO_COLOR=1 to disable color.
+    #[arg(long, global = true)]
+    pretty: bool,
+    #[command(subcommand)]
+    command: Cli,
+}
+
+#[derive(clap::Subcommand)]
 enum Cli {
+    /// Print plain-text guidance for agents on submission integrity.
+    Integrity,
     /// Manage bundled skills for the calling agent.
     #[command(subcommand)]
     Skills(skills::Command),
@@ -43,7 +56,7 @@ enum Cli {
     /// Check saved evidence against the local registry.
     #[command(subcommand)]
     Evidence(EvidenceCmd),
-    /// Register a policy and its project assignment.
+    /// Register a policy or inspect its public submission requirements.
     #[command(subcommand)]
     Policy(PolicyCmd),
     /// Evaluate all named files against the assigned policy.
@@ -67,6 +80,14 @@ enum EvidenceCmd {
 
 #[derive(clap::Subcommand)]
 enum PolicyCmd {
+    /// Show public inputs and criteria without calling a model.
+    Describe {
+        #[arg(long)]
+        policy: String,
+        /// Include a published document or save a temporary PNG and show its path.
+        #[arg(long, value_name = "ID")]
+        reference: Option<String>,
+    },
     Register {
         #[arg(long)]
         file: PathBuf,
@@ -81,7 +102,6 @@ enum PolicyCmd {
 enum Error {
     Args,
     Policy,
-    Budget,
     Conflict,
     SkillConflict,
     Auth,
@@ -128,11 +148,6 @@ impl Error {
                 3,
                 "assignment_conflict",
                 "A different assignment exists. Owners may register with --replace.",
-            ),
-            Self::Budget => (
-                3,
-                "budget_exhausted",
-                "No runs remain for this policy version.",
             ),
             Self::Auth => (
                 4,
@@ -268,14 +283,27 @@ trait ModelBackend {
     fn judge(&self, request: Request<'_>) -> Result<Value, Error>;
 }
 
-fn dispatch(command: Cli) -> Result<(u8, Value), Error> {
+fn print_result((status, response): (u8, Value), pretty: bool) -> ExitCode {
+    if pretty {
+        pretty::print(&response);
+    } else {
+        println!("{response}");
+    }
+    ExitCode::from(status)
+}
+
+fn dispatch(command: Cli, pretty: bool) -> Result<ExitCode, Error> {
     let state = || {
         env::var_os("JUDGE_HOME")
             .map(PathBuf::from)
             .or_else(|| env::home_dir().map(|p| p.join(".judge")))
             .ok_or(Error::Policy)
     };
-    match command {
+    let result = match command {
+        Cli::Integrity => {
+            print!("{}", include_str!("integrity.txt"));
+            return Ok(ExitCode::SUCCESS);
+        }
         Cli::Skills(cmd) => skills::run(cmd),
         Cli::Evidence(EvidenceCmd::Verify { run, policy_file }) => {
             evidence::verify(&state()?, &run, policy_file.as_deref())
@@ -292,6 +320,10 @@ fn dispatch(command: Cli) -> Result<(u8, Value), Error> {
             let home = state()?;
             evaluate(&home, &policy, &input, &providers::Providers)
         }
+        Cli::Policy(PolicyCmd::Describe { policy, reference }) => {
+            let installed = registry::load(&state()?, &policy, &providers::Providers)?;
+            describe::public_view(&installed, reference.as_deref()).map(|value| (0, value))
+        }
         Cli::Policy(PolicyCmd::Register {
             file,
             project,
@@ -301,21 +333,28 @@ fn dispatch(command: Cli) -> Result<(u8, Value), Error> {
             registry::register(&home, &file, &project, replace, &providers::Providers)
                 .map(|v| (0, v))
         }
-    }
+    }?;
+    Ok(print_result(result, pretty))
 }
 
 fn main() -> ExitCode {
-    let result = match Cli::try_parse() {
-        Ok(command) => dispatch(command),
+    let args = match Args::try_parse() {
+        Ok(args) => args,
         Err(e) if !e.use_stderr() => {
             let _ = e.print();
             return ExitCode::SUCCESS;
         }
-        Err(_) => Err(Error::Args),
+        Err(_) => {
+            // Parsing failed, so recover only the display preference.
+            let pretty = env::args_os()
+                .skip(1)
+                .take_while(|a| a != "--")
+                .any(|a| a == "--pretty");
+            return print_result(Error::Args.response(), pretty);
+        }
     };
-    let (status, response) = result.unwrap_or_else(|e| e.response());
-    println!("{response}");
-    ExitCode::from(status)
+    dispatch(args.command, args.pretty)
+        .unwrap_or_else(|error| print_result(error.response(), args.pretty))
 }
 
 #[cfg(test)]

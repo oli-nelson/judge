@@ -71,7 +71,7 @@ fn save(home: &Path, ledger: &Ledger) -> Result<(), Error> {
     )
 }
 
-// A pending entry is itself the charge. Never infer death from an expired timestamp.
+// Only the per-run lock can distinguish an interrupted run from a live one.
 pub fn recover(home: &Path) -> Result<(), Error> {
     let _guard = lock_registry(home)?;
     let mut ledger = read(home)?;
@@ -111,10 +111,6 @@ pub fn reserve(installed: &Installed) -> Result<Reservation, Error> {
     recover(home)?;
     let _guard = lock_registry(home)?;
     let mut ledger = read(home)?;
-    if ledger.values().filter(|r| r.assignment == *a).count() >= installed.policy.max_runs as usize
-    {
-        return Err(Error::Budget);
-    }
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).map_err(|_| Error::Storage)?;
     let id = format!("run_{:032x}", u128::from_be_bytes(bytes));

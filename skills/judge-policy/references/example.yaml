@@ -2,6 +2,7 @@ schema_version: 1
 id: example
 inputs:
   - id: reference
+    public: false
     source: {type: policy, path: reference.png}
     checks: {formats: [png], max_bytes: 1048576, width: 512, height: 384, alpha: opaque}
   - id: candidate
@@ -17,10 +18,10 @@ evidence:
 criteria:
   - id: shape
     inputs: [reference, candidate]
-    requirement: The central geometric shape must match the reference shape.
+    public: Draw a single circle in the center.
+    private: The central geometric shape must match the reference shape.
   - id: color
     inputs: [reference, candidate]
-    requirement: The fill color of the central shape must match the reference.
+    public: The central circle must be blue.
 confidential: false
 feedback: observations
-max_runs: 20

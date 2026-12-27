@@ -26,4 +26,3 @@ criteria:
     requirement: Only the indicator fill should change from blue to red. Keep its size, shape, position and background unchanged.
 confidential: true
 feedback: verdict_only
-max_runs: 10

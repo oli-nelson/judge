@@ -28,11 +28,11 @@ to choose the model, reasoning level and release thresholds.
 
 ## 3. Core engine
 
-**Implemented.** Registration binds a policy to a local project. Offline tests cover input ordering, criterion bindings, budgets and feedback filtering.
+**Implemented.** Registration binds a policy to a local project. Offline tests cover input ordering, criterion bindings and feedback filtering.
 
 Generalize the prototype to multiple named files, criterion-specific inputs,
-registered policies and project assignments. Complete deterministic checks,
-budget enforcement and the backend abstraction. Test the evaluator independently
+registered policies and project assignments. Complete deterministic checks
+and the backend abstraction. Test the evaluator independently
 of Codex. See the [provider guide](doc/PROVIDERS.md) for additional experimental adapters.
 
 ## 4. Evidence
