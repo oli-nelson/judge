@@ -5,6 +5,9 @@ moves them into a dated section and starts a fresh section for the next release.
 
 ## [Unreleased]
 
+- Copy skills into both `.agents/skills` and `.claude/skills` for projects
+  without symlinks. User installs add the Claude Code copies when the
+  user's `.claude` directory exists.
 - Separate system or developer instructions from evidence on all six
   backends for evaluations and comparisons. Review and re-register trusted
   policies with `--replace` after upgrading to the new evaluator.

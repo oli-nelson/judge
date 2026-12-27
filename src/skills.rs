@@ -7,10 +7,11 @@ use std::{
 
 #[derive(clap::Subcommand)]
 pub enum Command {
-    /// Install one skill, or both when no name is supplied.
+    /// Copy one or both bundled skills for Codex and Claude Code.
     Install {
         #[arg(value_enum)]
         skill: Option<Name>,
+        /// Project installs always include .claude. User installs include it when it exists.
         #[arg(long, value_enum, default_value = "user")]
         scope: Scope,
         /// Replace differing bundled files. Unrelated files are preserved.
@@ -70,7 +71,17 @@ pub fn run(cmd: Command) -> Result<(u8, Value), Error> {
         Scope::User => env::home_dir().ok_or(Error::Storage)?,
         Scope::Project => env::current_dir()?,
     };
-    install(&base, skill, force).map(|result| (0, result))
+    let mut roots = vec![".agents"];
+    match scope {
+        Scope::Project => roots.push(".claude"),
+        Scope::User => match fs::symlink_metadata(base.join(".claude")) {
+            // Let the same preflight reject links, Windows junctions and non-directories.
+            Ok(_) => roots.push(".claude"),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        },
+    }
+    install(&base, &roots, skill, force).map(|result| (0, result))
 }
 
 // Preflight the complete selection before any writes. Refuse symlinks even
@@ -108,7 +119,7 @@ fn check(base: &Path, relative: &Path, bytes: &[u8], force: bool) -> Result<bool
     Ok(true)
 }
 
-fn install(base: &Path, skill: Option<Name>, force: bool) -> Result<Value, Error> {
+fn install(base: &Path, roots: &[&str], skill: Option<Name>, force: bool) -> Result<Value, Error> {
     let bundles: &[Bundle] = match skill {
         None => &[POLICY, SUBMIT],
         Some(Name::JudgePolicy) => &[POLICY],
@@ -116,21 +127,24 @@ fn install(base: &Path, skill: Option<Name>, force: bool) -> Result<Value, Error
     };
     let mut results = Vec::new();
     let mut changes = Vec::new();
-    for bundle in bundles {
-        let dir = PathBuf::from(".agents/skills").join(bundle.name);
-        let mut status = "unchanged";
-        for (file, bytes) in bundle.files {
-            let relative = dir.join(file);
-            if check(base, &relative, bytes, force)? {
-                status = if base.join(&dir).exists() {
-                    "updated"
-                } else {
-                    "installed"
-                };
-                changes.push((relative, *bytes));
+    for root in roots {
+        let skills = PathBuf::from(root).join("skills");
+        for bundle in bundles {
+            let dir = skills.join(bundle.name);
+            let mut status = "unchanged";
+            for (file, bytes) in bundle.files {
+                let relative = dir.join(file);
+                if check(base, &relative, bytes, force)? {
+                    status = if base.join(&dir).exists() {
+                        "updated"
+                    } else {
+                        "installed"
+                    };
+                    changes.push((relative, *bytes));
+                }
             }
+            results.push(json!({"name":bundle.name,"version":env!("CARGO_PKG_VERSION"),"destination":base.join(dir),"status":status}));
         }
-        results.push(json!({"name":bundle.name,"version":env!("CARGO_PKG_VERSION"),"destination":base.join(dir),"status":status}));
     }
     for (relative, bytes) in changes {
         if check(base, &relative, bytes, force)? {

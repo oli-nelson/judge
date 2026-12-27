@@ -145,20 +145,35 @@ agent session and [try the demo](#quick-demo-with-agent-skills).
 judge skills install --pretty
 ```
 
+Judge writes independent copies for Codex and Claude Code. The installer
+uses ordinary files on macOS, Linux and Windows. It needs no symlink
+privileges.
+
+| Scope | Codex | Claude Code |
+| --- | --- | --- |
+| User (default) | `~/.agents/skills/` | `~/.claude/skills/` if `~/.claude/` already exists |
+| Project (`--scope project`) | `./.agents/skills/` | `./.claude/skills/` |
+
+On Windows, `~` denotes your user profile, typically `%USERPROFILE%`.
+Run a project install from the repository root to create both directories
+even if Claude Code isn't installed locally. You can commit both copies.
+
 <details>
 <summary>Install one skill or update an existing installation</summary>
 
-To install a single skill, choose the project (`./.agents/skills`) or the
-current user (`~/.agents/skills`).
+Pass a skill name to install only that skill in the selected scope.
 
 ```sh
 judge skills install judge-submit --scope project
 judge skills install judge-policy --scope user
 ```
 
-Reinstalling identical files is a no-op. Check local edits before using
-`--force`. The skills guide the calling agent and leave the evaluator's
-tool permissions unchanged.
+Rerun the installer after setting up Claude Code to add missing copies.
+Judge reports each destination separately and skips identical files.
+If either copy has local edits, review them before using `--force` to
+replace bundled files in both locations. Unrelated files are preserved.
+The skills guide the calling agent and leave the evaluator's tool permissions
+unchanged.
 
 </details>
 

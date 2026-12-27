@@ -66,8 +66,9 @@ target with the [specified Codex executable](../README.md#install).
 - **macOS** requires permission to create a sandbox and write to `/private/tmp`.
 - **Linux** requires working Codex sandbox support, including Bubblewrap,
   user namespaces and a writable `/var/tmp`.
-- **Windows** requires permission to create file symlinks for the login and
-  support for the elevated Codex sandbox. Use a private local evidence
+- **Windows** requires permission to create file symlinks for the Codex login
+  and support for the elevated Codex sandbox. Skill installation copies files
+  and needs no symlink privileges. Use a private local evidence
   directory with restrictive inherited permissions. The Windows capture
   program must be a native executable.
 
@@ -77,8 +78,10 @@ On Windows exercise capture with a trusted fixture executable. Check
 that unrelated project files cannot be read, staged inputs cannot be changed,
 and a timed-out capture leaves no child process running.
 
-Extract the actual archive, check `judge --version`, install a skill in a
-temporary project, then follow the [quickstart](../README.md#try-it) with
+Extract the actual archive, check `judge --version` and run
+`judge skills install --scope project` in a temporary project. Check that
+`.agents/skills` and `.claude/skills` contain independent copies. Then
+follow the [quickstart](../README.md#try-it) with
 synthetic inputs. Check the [terminal report](../README.md#read-the-result)
 with `--pretty` in a narrow terminal and with output redirected. Check that
 the redirected report contains no color escapes and that omitting the flag

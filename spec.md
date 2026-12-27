@@ -639,18 +639,23 @@ judge skills install judge-policy --scope user
 | `judge-policy` | An owner wants to create or revise a Judge policy. | Draft YAML with named files, check constraints, criterion priorities, backend permissions, evidence location and feedback. Include a working example and a submission command. Explain public references, public guidance and private grading rules. Leave registration and assignment changes to an authorized owner. |
 | `judge-submit` | An agent wants its own work evaluated or compared. | Use `policy describe` to discover required inputs and public guidance. Supply only direct files, parse JSON, distinguish errors from verdicts, retain run IDs alongside revisions and compare eligible runs. Follow the user's stopping instructions and report the accepted run or remaining discrepancies. |
 
-Use [Codex skill discovery directories](https://developers.openai.com/codex/skills/).
-User scope defaults to `$HOME/.agents/skills`. Project scope uses
-`./.agents/skills` in the invocation directory. Each selected skill has its
+Install independent copies for [Codex](https://developers.openai.com/codex/skills/)
+and [Claude Code](https://code.claude.com/docs/en/skills). User scope defaults
+to `~/.agents/skills` and also writes to `~/.claude/skills` when `~/.claude`
+already exists. Resolve the user's home through the OS, including the user
+profile on Windows. Project scope always targets both `./.agents/skills` and
+`./.claude/skills` in the invocation directory. Each selected skill has its
 own directory named after the skill, with a `SKILL.md` containing matching
 `name` and distinct `description` frontmatter. Bundle the policy schema and
 example with `judge-policy`. Include only public command and result examples
 with `judge-submit`. Never bundle live policy data or credentials.
 
 Install offline. Report the name, version, destination and status of each
-skill as JSON. Identical installations are a successful no-op. Refuse to
-overwrite differing content unless `--force` is supplied. Never follow a
-symlink out of the selected directory or change unrelated skills. Installation
+copy as JSON. Identical installations are a successful no-op. Check all
+destinations for conflicts before writing any file. Refuse to overwrite
+differing content unless `--force` is supplied. Reject symlinks and Windows
+reparse points in destination paths even with `--force`. Leave unrelated
+files untouched. Installation
 requires no model call or policy assignment.
 
 ## 10. Validation plan
