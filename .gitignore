@@ -1,0 +1,17 @@
+# Cargo build outputs. Keep Cargo.lock for reproducible CLI builds.
+/target/
+**/*.rs.bk
+*.profraw
+
+# Local Judge state, private policies and run evidence
+/.judge/
+/evidence/
+.env
+.env.*
+!.env.example
+
+# Editor and OS files
+.DS_Store
+*.swp
+*.swo
+/.idea/

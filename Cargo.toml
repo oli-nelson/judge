@@ -1,0 +1,9 @@
+[package]
+name = "judge"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+description = "Evaluate submitted work against a user-defined policy"
+
+[dependencies]
