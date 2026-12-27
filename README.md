@@ -2,59 +2,50 @@
 
 # Judge
 
-Judge is a Rust CLI that checks **images, text and JSON files** against a YAML
-policy. Combine screenshots, source code, logs or reports in one submission.
-Give an agent the policy ID and input names. Judge checks the files locally,
-asks the selected model to apply the rubric and saves the verdict and evidence.
+Judge gives AI agents a way to check their own work against **your acceptance
+criteria**. You define the rules in a YAML policy. The agent submits images,
+text or JSON files to the Judge CLI and gets a `pass`, `fail` or `inconclusive`
+verdict.
 
-Use **Codex CLI, Claude Code or Gemini CLI**, or call the **OpenAI, Anthropic
-or Google Gemini API** directly. The [provider guide](doc/PROVIDERS.md) covers
-credentials, sandbox requirements and example model blocks. The five new
-adapters have been tested with local fixtures only.
+Judge checks file requirements locally, then asks your chosen model to
+evaluate the work against the policy.
 
-[Policy guide](doc/POLICIES.md) · [Examples](#try-it) · [Agent skills](#install-the-agent-skills) · [Agent loop](#improve-a-report-until-judge-passes-it) · [Changelog](CHANGELOG.md) · [Releases](doc/RELEASES.md)
+## Why use Judge?
 
-## Install the agent skills
+- **Set the standard once.** Register a policy with an approved screenshot,
+  a performance budget or other reference files. Every revision gets the
+  same criteria, even when a different agent takes over.
+- **Give the agent a stopping point.** Let it revise its work using feedback
+  until it passes. You decide how many attempts it gets.
+- **See what changed.** Compare two revisions against the same policy.
+  Judge saves the files, verdict and policy hashes so you can verify which
+  version it reviewed.
 
-Once you [install Judge](#install), you can install both bundled skills offline.
+## Quick demo with agent skills
 
-```sh
-judge skills install
-judge skills install judge-submit --scope project
-judge skills install judge-policy --scope user
-```
+Suppose an agent writes a performance report for a game. You want it to
+check its claims against the [profiler data](examples/profile.json) and
+fix any mistakes before handing you the report.
 
-The first command installs both for the current user. The other commands
-install one skill under the project's `./.agents/skills` or the user's
-`~/.agents/skills`. Reinstalling identical content is a no-op. Check local
-edits before using `--force` to replace bundled files.
-
-Start a fresh agent session after installation. These skills guide the agent
-doing the work. Neither changes the evaluator's tool permissions.
+Here’s the workflow using the files in this repository. To run it yourself,
+[install Judge and its skills](#install) first.
 
 ### Build a policy with an agent
 
-From the Judge checkout, give the policy author this prompt. If you already
-registered `frame-report`, [skip to the agent loop](#improve-a-report-until-judge-passes-it).
+From the repository root, ask the agent to adapt the [sample policy](examples/frame-report.yaml).
 
 ```text
-$judge-policy Create a policy called frame-report to review a game
-performance report. Save it as ../bridge-review/policy.yaml. Copy
-examples/budget.json beside it as a fixed reference named budget.
+$judge-policy Adapt examples/frame-report.yaml to check a game performance
+report for accurate timings, the costliest GPU pass and a useful next test.
+Keep the frame-report ID and input names. Limit it to five runs.
 
-Accept two direct inputs named profile (JSON, up to 32768 bytes) and
-summary (UTF-8 Markdown, up to 8192 bytes). Grade accuracy first. Require
-the scene, p95 frame time in ms and correct comparison with the budget.
-Then require the costliest GPU pass and one investigation grounded in
-the measurements. The report can pass even if the game misses its budget.
-
-Use Codex CLI, observations, five runs and no optional tools. Resolve
-../bridge-evidence to an absolute path for evidence. Show me the YAML
-and registration command for review. Leave registration to me.
+Save it as ../bridge-review/policy.yaml with examples/budget.json copied
+beside it. Set an absolute evidence path outside the project. Show me
+the draft and leave registration to me.
 ```
 
-Review the draft against the [example policy](examples/frame-report.yaml).
-When satisfied, register it from the checkout root.
+Review the rules, provider and evidence location. Register the policy once
+so every attempt uses the same rules and [budget](examples/budget.json).
 
 ```sh
 judge policy register --file ../bridge-review/policy.yaml --project "$PWD"
@@ -62,77 +53,63 @@ judge policy register --file ../bridge-review/policy.yaml --project "$PWD"
 
 ### Improve a report until Judge passes it
 
-Start a separate agent session in the same checkout with the same
-`JUDGE_HOME`. The agent edits the report and runs Judge after each revision.
-**Only a passing evaluation ends the loop successfully.**
+In a fresh agent session using the same checkout and Judge registry, give
+the agent a deliberately flawed draft.
 
 ```text
-$judge-submit Improve bridge-report.md using examples/profile.json.
-Our p95 frame-time budget is 16.67 ms. If the report is missing, start
-with this draft and evaluate it first.
-"The bridge scene is within budget. Water is probably the bottleneck."
+$judge-submit Use the frame-report policy to review bridge-report.md.
+Start with "The bridge scene is within budget. Water is probably the
+bottleneck." Our p95 frame-time budget is 16.67 ms.
 
-Edit only bridge-report.md. Keep the measurements and policy unchanged.
-Run this command from the checkout root on the initial draft and after
-each revision.
+Submit profile=./examples/profile.json and summary=./bridge-report.md.
+On fail, check the feedback against the data, edit only the report and
+resubmit. Stop on pass and return the accepted report and run ID.
 
-judge evaluate --policy frame-report --input profile=./examples/profile.json --input summary=./bridge-report.md
-
-Read the JSON and record each run_id. Make at most five evaluations.
-- Exit 0 and verdict "pass" means success. Stop immediately and give me
-  the accepted report and run_id.
-- On "fail", check the feedback against the profiler data, correct the
-  report and evaluate the revised file. Never resubmit an unchanged draft.
-- On "inconclusive", a command error, missing verdict or exhausted budget,
-  stop and explain what remains unresolved. If the fifth attempt fails,
-  report the remaining issues and last run_id without claiming success.
+Allow five evaluations total. On an error, an inconclusive verdict or
+five failed attempts, stop and explain what remains unresolved.
 ```
 
-For the [sample profile](examples/profile.json), a useful revision would
-report a p95 of 22.4 ms against a 16.67 ms budget and suggest testing fewer
-shadow cascades. Shadows cost 9.2 ms, the largest measured GPU pass.
+A [corrected report](examples/summary.md) could read like this.
 
-## Catch a rendering regression
+> The bridge scene’s p95 frame time is 22.4 ms, over the 16.67 ms budget.
+> Shadows are the most expensive GPU pass at 9.2 ms. Try fewer shadow
+> cascades and measure the difference.
 
-After a shader change, the bridge in your game still casts a shadow, but its
-stonework has turned into a magenta checkerboard. The [render quality
-policy](examples/render-quality.yaml) should fail that frame for missing
-materials while allowing small changes in water ripples and moving leaves.
-
-Copy the policy to `../render-policy/render-quality.yaml` and save an approved
-frame beside it as `approved.png`. Replace `EVIDENCE_PATH` with a private absolute
-directory outside the project. The template expects opaque 1920×1080 PNGs.
-Register it once from the game project root.
-
-```sh
-judge policy register --file ../render-policy/render-quality.yaml --project "$PWD"
-```
-
-For each new build, capture the same camera angle, time of day and graphics
-preset. The agent submits only the new frame.
-
-```sh
-judge evaluate --policy render-quality --input frame=./captures/bridge.png
-```
-
-Check the JSON `verdict` and look under `criteria` to see which visual checks failed.
+**The report can pass even when the game misses its budget.** The policy
+grades the accuracy of the analysis.
 
 ## Install
 
-Build from the repository root with Rust 1.88 or later, or extract the
-`judge` or `judge.exe` binary from a [release](https://github.com/oli-nelson/judge/releases)
-for your platform and put it on your PATH.
+Download a [release](https://github.com/oli-nelson/judge/releases) for macOS,
+Linux or Windows and put `judge` or `judge.exe` on your `PATH`. To build from
+source, run these commands from the repository root with Rust 1.88 or later.
 
 ```sh
 cargo install --locked --path .
 judge --version
 ```
 
-**Codex CLI 0.180.0** provides the sandbox for CLI backends and trusted
-capture commands. Direct API policies without capture can skip this step. Judge
-launches the native executable at a fixed path. Install the matching Codex
-distribution there, including its platform helpers. A shell alias or npm
-launcher on PATH is insufficient.
+### Choose a provider
+
+The demo uses **Codex CLI** with a ChatGPT subscription. Sign in with ChatGPT
+and run `codex login status`. Judge requires a file-backed login in
+`$CODEX_HOME/auth.json` (default `~/.codex/auth.json`). API-key and
+keychain-only logins are unsupported for this backend.
+
+You can also use **Claude Code**, **Gemini CLI** or the **OpenAI, Anthropic
+or Google Gemini API**. These five adapters have only been tested with local
+fixtures. The [provider guide](doc/PROVIDERS.md) covers credentials and
+how to change the model in a policy.
+
+**All CLI backends and trusted capture commands require Codex CLI 0.180.0**
+for sandboxing. Direct API policies without capture can skip this dependency.
+
+<details>
+<summary>Required Codex executable paths by platform</summary>
+
+Install the native distribution with its platform helpers at the matching
+path. Judge launches this executable directly, so a shell alias or npm
+launcher on `PATH` alone is insufficient.
 
 | Platform | Expected executable |
 | --- | --- |
@@ -141,25 +118,52 @@ launcher on PATH is insufficient.
 | Linux x64 | `/opt/codex/0.180.0/bin/codex` |
 | Windows x64 | `C:\Program Files\Codex\0.180.0\bin\codex.exe` |
 
-For the `codex-cli` backend, sign in with ChatGPT and check `codex login status`.
-Judge needs a file-backed login in `$CODEX_HOME/auth.json` (default
-`~/.codex/auth.json`). API-key and keychain-only logins are unsupported.
-The terminal must allow Codex to create its sandbox. Check the
-[platform requirements](doc/RELEASES.md#native-checks) before using real data.
+Check the [platform requirements](doc/RELEASES.md#native-checks) to make
+sure your terminal can start the sandbox.
 
-**Upgrading an existing installation?** The evaluator fingerprint has changed.
+</details>
+
+### Install the agent skills
+
+Install both bundled skills offline for the current user, then start a fresh
+agent session and [try the demo](#quick-demo-with-agent-skills).
+
+```sh
+judge skills install
+```
+
+<details>
+<summary>Install one skill or update an existing installation</summary>
+
+To install a single skill, choose the project (`./.agents/skills`) or the
+current user (`~/.agents/skills`).
+
+```sh
+judge skills install judge-submit --scope project
+judge skills install judge-policy --scope user
+```
+
+Reinstalling identical files is a no-op. Check local edits before using
+`--force`. The skills guide the calling agent and leave the evaluator's
+tool permissions unchanged.
+
+**Upgrading Judge?** This version changes the evaluator fingerprint.
 Review trusted policies and [register them again with `--replace`](doc/POLICIES.md#update-the-assignment).
 Existing evidence remains verifiable.
 
+</details>
+
 ## Try it
 
-These examples default to Codex CLI. To use a different backend, [change the
-model block](doc/PROVIDERS.md#change-an-example) after setup and before registration.
-Run from a source checkout with `judge` installed. The setup
-program creates three policy bundles, sample images and a performance
-report in a new temporary directory. It prints the directory path. Set
-`JUDGE_HOME` to that path in a **fresh terminal** to keep the demo separate
-from your usual assignments. Close the terminal to return to your usual setup.
+You can run the same review directly from the command line without an agent.
+These examples use Codex CLI by default.
+
+### Set up a temporary registry
+
+In a fresh terminal at the repository root, run the setup program with Cargo.
+It creates sample files and three policies. Using its temporary directory as
+`JUDGE_HOME` keeps these runs separate from your usual registry. Close the
+terminal when you're done.
 
 **macOS or Linux**
 
@@ -174,100 +178,108 @@ $env:JUDGE_HOME = (cargo run --locked --quiet --example setup)
 $JUDGE_HOME = $env:JUDGE_HOME
 ```
 
-The remaining commands work in both shells.
+The remaining commands work in both shells. If you want another provider,
+[change the model block](doc/PROVIDERS.md#change-an-example) before registration.
 
-### 1. Register a reference and evaluate one image
+### Run the performance review yourself
 
-The [example policy](examples/policy.yaml) checks shape and color. The owner
-registers it once for the current project. Judge snapshots the YAML and
-`reference.png` together and returns the policy version and `direct_inputs`.
-
-```sh
-judge policy register --file "$JUDGE_HOME/policies/example/policy.yaml" --project "$PWD"
-judge evaluate --policy example --input "candidate=$JUDGE_HOME/wrong-size.png"
-```
-
-This first run fails locally without a model call. The relevant JSON fields are
-
-```json
-{
-  "checks": "fail",
-  "verdict": "fail",
-  "violations": [{ "input": "candidate", "check": "dimensions", "expected": [512, 384] }]
-}
-```
-
-Now submit two full-size images. These calls send the normalized images and
-rubric to the configured provider. Expect a color failure for the red
-circle and a pass for the blue one. Save the two `run_id` values.
-
-```sh
-judge evaluate --policy example --input "candidate=$JUDGE_HOME/screenshot.png"
-judge evaluate --policy example --input "candidate=$JUDGE_HOME/match.png"
-```
-
-**Read the JSON verdict.** Exit code 0 means the evaluation completed.
-A verdict can be `pass`, `fail` or `inconclusive`. For automation, require both
-exit code 0 and `verdict == "pass"`. Errors use `error.code` and a nonzero exit.
-
-### 2. Submit two files under one policy
-
-The [states policy](examples/states.yaml) checks that the idle indicator
-matches the reference and that only the fill changes when it enters the
-alert state. Registration returns `["idle", "alert"]`. Supply each name once.
-
-```sh
-judge policy register --file "$JUDGE_HOME/policies/states/policy.yaml" --project "$PWD"
-judge evaluate --policy states --input "idle=$JUDGE_HOME/match.png" --input "alert=$JUDGE_HOME/screenshot.png"
-```
-
-Expect a pass. Swap the files to try a failure. This policy uses
-`verdict_only`, so the response omits criterion observations. The private
-evidence still records them.
-
-### 3. Compare revisions and verify a run
-
-Replace `RED_RUN_ID` and `BLUE_RUN_ID` with the full-size runs from step 1.
-Judge checks the saved evidence, randomizes the presentation order and maps
-the result back to `left` or `right`. It can also return `tie` or `inconclusive`.
-
-```sh
-judge compare --policy example --left RED_RUN_ID --right BLUE_RUN_ID
-judge evidence verify --run BLUE_RUN_ID --policy-file "$JUDGE_HOME/policies/example/policy.yaml"
-```
-
-Verification works offline. Check for `"verified": true` and an empty
-`mismatches` list. The [policy guide](doc/POLICIES.md) explains how to adapt
-these examples to your project, update a policy and interpret failures.
-
-### 4. Check a performance report against profiler data
-
-The [frame report policy](examples/frame-report.yaml) pins a [frame-time
-budget](examples/budget.json) for the bridge scene. An agent submits the
-[profiler output](examples/profile.json) and a [Markdown summary](examples/summary.md).
-Use the same demo directory from setup.
+Register the [report policy](examples/frame-report.yaml) and submit the
+profiler data and corrected report. Judge supplies the registered budget.
 
 ```sh
 judge policy register --file "$JUDGE_HOME/policies/frame-report/policy.yaml" --project "$PWD"
 judge evaluate --policy frame-report --input "profile=$JUDGE_HOME/profile.json" --input "summary=$JUDGE_HOME/summary.md"
 ```
 
-The example summary correctly reports 22.4 ms against a 16.67 ms budget.
-It should pass because the policy grades the report's accuracy and diagnosis.
-Try changing the summary to claim the scene met its budget. Malformed JSON
-fails locally before the model sees the report.
+**Check both the exit code and the JSON verdict.** Exit code 0 means the
+evaluation completed. Only `"verdict": "pass"` accepts the work. A `fail`
+calls for a revision and `inconclusive` leaves the decision open. A nonzero
+exit indicates an error. Read `error.code` and keep any `run_id`.
 
-Use [text and JSON checks](doc/POLICIES.md#text-and-json-files) for other
-files or to combine a screenshot with a report. The provider receives the
-full contents of every accepted input. Remove secrets before submitting.
+<details>
+<summary>Compare two image revisions and verify the evidence</summary>
+
+The [image policy](examples/policy.yaml) checks shape and color against a
+blue circle. Start with an undersized image to see a local failure.
+
+```sh
+judge policy register --file "$JUDGE_HOME/policies/example/policy.yaml" --project "$PWD"
+judge evaluate --policy example --input "candidate=$JUDGE_HOME/wrong-size.png"
+```
+
+Judge returns `"checks": "fail"` with a `dimensions` violation before calling
+the model. Now submit two full-size images. Expect a color failure for the
+red circle and a pass for the blue one.
+
+```sh
+judge evaluate --policy example --input "candidate=$JUDGE_HOME/screenshot.png"
+judge evaluate --policy example --input "candidate=$JUDGE_HOME/match.png"
+```
+
+Substitute the two returned run IDs below. Judge compares the saved files in
+random order and maps the answer back to `left` or `right`. It can also return
+`tie` or `inconclusive`. Verification works offline and should return
+`"verified": true` with an empty `mismatches` list.
+
+```sh
+judge compare --policy example --left RED_RUN_ID --right BLUE_RUN_ID
+judge evidence verify --run BLUE_RUN_ID --policy-file "$JUDGE_HOME/policies/example/policy.yaml"
+```
+
+</details>
+
+<details>
+<summary>Submit two images in one evaluation</summary>
+
+The [states policy](examples/states.yaml) checks the idle and alert states
+of an indicator together. Swap the files to try a failure. The policy uses
+`verdict_only`, so observations stay in the private evidence.
+
+```sh
+judge policy register --file "$JUDGE_HOME/policies/states/policy.yaml" --project "$PWD"
+judge evaluate --policy states --input "idle=$JUDGE_HOME/match.png" --input "alert=$JUDGE_HOME/screenshot.png"
+```
+
+</details>
+
+## Catch a rendering regression
+
+The [render quality policy](examples/render-quality.yaml) checks the scene
+in the banner. It should flag the missing stone texture on the bridge while
+allowing small changes in water ripples and moving leaves.
+
+To use it in your game, start a fresh terminal in the game project root so
+the policy stays in your usual registry.
+
+Copy the policy to `../render-policy/render-quality.yaml` and save an approved
+frame beside it as `approved.png`. Replace `EVIDENCE_PATH` with a private absolute
+directory outside the project. The template expects opaque 1920×1080 PNGs.
+
+```sh
+judge policy register --file ../render-policy/render-quality.yaml --project "$PWD"
+```
+
+For each new build, capture the same camera angle, time of day and graphics
+preset. The agent submits only the new frame.
+
+```sh
+judge evaluate --policy render-quality --input frame=./captures/bridge.png
+```
+
+Check the JSON `verdict` and look under `criteria` to see which visual checks
+failed. See the [policy guide](doc/POLICIES.md) for trusted capture, feedback options
+and [combining a screenshot with a report](doc/POLICIES.md#text-and-json-files).
 
 ## Privacy and limitations
 
-Only register trusted policies. The CLI runs as the invoking OS account.
-Owner and submitter are workflow roles. Anyone with access to that account
-may be able to read the policy, evidence or login directly. Keep the registry
-and evidence private and outside the project. Verification depends on an
-intact registry. The model has had smoke tests, with no human-labelled benchmark.
+Only register trusted policies. The provider receives normalized images,
+full document contents and the rubric, even when feedback is restricted.
+Remove secrets before submitting files. Direct API calls may incur charges.
+
+Judge runs as the invoking OS user. Anyone with access to that account may
+be able to read the policy, evidence or login. Keep the registry and evidence
+private and outside the project. Verification depends on an intact registry.
+Model judgements have had smoke tests but no human-labelled benchmark.
 
 ## Development
 
@@ -278,7 +290,7 @@ cargo test --locked
 bash scripts/test-release.sh
 ```
 
-See the [specification](spec.md), [roadmap](roadmap.md) and
+See the [specification](spec.md), [roadmap](roadmap.md), [changelog](CHANGELOG.md) and
 [release procedure](doc/RELEASES.md) for design decisions, test coverage
 and manual sandbox checks.
 
