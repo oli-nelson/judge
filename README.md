@@ -14,6 +14,84 @@ adapters have been tested with local fixtures only.
 
 [Policy guide](doc/POLICIES.md) · [Examples](#try-it) · [Agent skills](#install-the-agent-skills) · [Agent loop](#improve-a-report-until-judge-passes-it) · [Changelog](CHANGELOG.md) · [Releases](doc/RELEASES.md)
 
+## Install the agent skills
+
+Once you [install Judge](#install), you can install both bundled skills offline.
+
+```sh
+judge skills install
+judge skills install judge-submit --scope project
+judge skills install judge-policy --scope user
+```
+
+The first command installs both for the current user. The other commands
+install one skill under the project's `./.agents/skills` or the user's
+`~/.agents/skills`. Reinstalling identical content is a no-op. Check local
+edits before using `--force` to replace bundled files.
+
+Start a fresh agent session after installation. These skills guide the agent
+doing the work. Neither changes the evaluator's tool permissions.
+
+### Build a policy with an agent
+
+From the Judge checkout, give the policy author this prompt. If you already
+registered `frame-report`, [skip to the agent loop](#improve-a-report-until-judge-passes-it).
+
+```text
+$judge-policy Create a policy called frame-report to review a game
+performance report. Save it as ../bridge-review/policy.yaml. Copy
+examples/budget.json beside it as a fixed reference named budget.
+
+Accept two direct inputs named profile (JSON, up to 32768 bytes) and
+summary (UTF-8 Markdown, up to 8192 bytes). Grade accuracy first. Require
+the scene, p95 frame time in ms and correct comparison with the budget.
+Then require the costliest GPU pass and one investigation grounded in
+the measurements. The report can pass even if the game misses its budget.
+
+Use Codex CLI, observations, five runs and no optional tools. Resolve
+../bridge-evidence to an absolute path for evidence. Show me the YAML
+and registration command for review. Leave registration to me.
+```
+
+Review the draft against the [example policy](examples/frame-report.yaml).
+When satisfied, register it from the checkout root.
+
+```sh
+judge policy register --file ../bridge-review/policy.yaml --project "$PWD"
+```
+
+### Improve a report until Judge passes it
+
+Start a separate agent session in the same checkout with the same
+`JUDGE_HOME`. The agent edits the report and runs Judge after each revision.
+**Only a passing evaluation ends the loop successfully.**
+
+```text
+$judge-submit Improve bridge-report.md using examples/profile.json.
+Our p95 frame-time budget is 16.67 ms. If the report is missing, start
+with this draft and evaluate it first.
+"The bridge scene is within budget. Water is probably the bottleneck."
+
+Edit only bridge-report.md. Keep the measurements and policy unchanged.
+Run this command from the checkout root on the initial draft and after
+each revision.
+
+judge evaluate --policy frame-report --input profile=./examples/profile.json --input summary=./bridge-report.md
+
+Read the JSON and record each run_id. Make at most five evaluations.
+- Exit 0 and verdict "pass" means success. Stop immediately and give me
+  the accepted report and run_id.
+- On "fail", check the feedback against the profiler data, correct the
+  report and evaluate the revised file. Never resubmit an unchanged draft.
+- On "inconclusive", a command error, missing verdict or exhausted budget,
+  stop and explain what remains unresolved. If the fifth attempt fails,
+  report the remaining issues and last run_id without claiming success.
+```
+
+For the [sample profile](examples/profile.json), a useful revision would
+report a p95 of 22.4 ms against a 16.67 ms budget and suggest testing fewer
+shadow cascades. Shadows cost 9.2 ms, the largest measured GPU pass.
+
 ## Catch a rendering regression
 
 After a shader change, the bridge in your game still casts a shadow, but its
@@ -182,84 +260,6 @@ fails locally before the model sees the report.
 Use [text and JSON checks](doc/POLICIES.md#text-and-json-files) for other
 files or to combine a screenshot with a report. The provider receives the
 full contents of every accepted input. Remove secrets before submitting.
-
-## Install the agent skills
-
-Both skills are embedded in Judge and install offline.
-
-```sh
-judge skills install
-judge skills install judge-submit --scope project
-judge skills install judge-policy --scope user
-```
-
-The first command installs both for the current user. The other commands
-install one skill under the project's `./.agents/skills` or the user's
-`~/.agents/skills`. Reinstalling identical content is a no-op. Check local
-edits before using `--force` to replace bundled files.
-
-Start a fresh agent session after installation. These skills guide the agent
-doing the work. Neither changes the evaluator's tool permissions.
-
-### Build a policy with an agent
-
-From the Judge checkout, give the policy author this prompt. If you already
-registered `frame-report` in step 4, you can skip to the next prompt.
-
-```text
-$judge-policy Create a policy called frame-report to review a game
-performance report. Save it as ../bridge-review/policy.yaml. Copy
-examples/budget.json beside it as a fixed reference named budget.
-
-Accept two direct inputs named profile (JSON, up to 32768 bytes) and
-summary (UTF-8 Markdown, up to 8192 bytes). Grade accuracy first. Require
-the scene, p95 frame time in ms and correct comparison with the budget.
-Then require the costliest GPU pass and one investigation grounded in
-the measurements. The report can pass even if the game misses its budget.
-
-Use Codex CLI, observations, five runs and no optional tools. Resolve
-../bridge-evidence to an absolute path for evidence. Show me the YAML
-and registration command for review. Leave registration to me.
-```
-
-Review the draft against the [example policy](examples/frame-report.yaml).
-When satisfied, register it from the checkout root.
-
-```sh
-judge policy register --file ../bridge-review/policy.yaml --project "$PWD"
-```
-
-### Improve a report until Judge passes it
-
-Start a separate agent session in the same checkout with the same
-`JUDGE_HOME`. The agent edits the report and runs Judge after each revision.
-**Only a passing evaluation ends the loop successfully.**
-
-```text
-$judge-submit Improve bridge-report.md using examples/profile.json.
-Our p95 frame-time budget is 16.67 ms. If the report is missing, start
-with this draft and evaluate it first.
-"The bridge scene is within budget. Water is probably the bottleneck."
-
-Edit only bridge-report.md. Keep the measurements and policy unchanged.
-Run this command from the checkout root on the initial draft and after
-each revision.
-
-judge evaluate --policy frame-report --input profile=./examples/profile.json --input summary=./bridge-report.md
-
-Read the JSON and record each run_id. Make at most five evaluations.
-- Exit 0 and verdict "pass" means success. Stop immediately and give me
-  the accepted report and run_id.
-- On "fail", check the feedback against the profiler data, correct the
-  report and evaluate the revised file. Never resubmit an unchanged draft.
-- On "inconclusive", a command error, missing verdict or exhausted budget,
-  stop and explain what remains unresolved. If the fifth attempt fails,
-  report the remaining issues and last run_id without claiming success.
-```
-
-For the [sample profile](examples/profile.json), a useful revision would
-report a p95 of 22.4 ms against a 16.67 ms budget and suggest testing fewer
-shadow cascades. Shadows cost 9.2 ms, the largest measured GPU pass.
 
 ## Privacy and limitations
 
