@@ -56,12 +56,19 @@ agent that can take browser screenshots. Ask it to adapt the [sample
 policy](examples/terrain/policy.yaml).
 
 ```text
-$judge-policy Prepare the policy and four reference images from
-examples/terrain/ in ../terrain-review/. Show me the draft for review.
+$judge-policy Draft a policy that compares one game screenshot with
+the four images in examples/terrain/. I want snow that follows the
+rock faces, pines with distinct branches, clumps of grass, and warm
+sunlight that fades into haze on distant ridges.
+
+Check each feature against its own reference. Allow different layouts
+and camera angles. Let the agent see the references and tell it where
+the render falls short. Show me the draft before I register it.
 ```
 
-Review the criteria, model and evidence directory. Register the policy
-from the repository root to lock in the references for every attempt.
+Review the draft, then run the registration command the skill gives you.
+For example, if the agent saved the policy and images in `../terrain-review/`,
+run this from the repository root.
 
 ```sh
 judge policy register --file ../terrain-review/policy.yaml --project "$PWD"
@@ -69,14 +76,19 @@ judge policy register --file ../terrain-review/policy.yaml --project "$PWD"
 
 ### Improve the renderer until Judge passes the frame
 
-Start a fresh agent session in the same checkout with the same registry.
-The [starter renderer](examples/terrain/index.html) runs in a browser
-without a game engine or build step.
+Start a fresh session in the same checkout and give the agent the policy
+name (`terrain-quality` for the sample). The [starter renderer](examples/terrain/index.html)
+runs directly in a browser.
 
 ```text
-$judge-submit Improve the renderer in examples/terrain/index.html until
-it passes the terrain-quality policy. Keep the camera and terrain fixed.
-Submit a fresh screenshot after each change. Stop after five submissions.
+$judge-submit Improve the terrain renderer in examples/terrain/index.html
+to match the quality of the four references. Look at them first, then
+submit a screenshot of the current scene to see where it falls short.
+
+Use Judge’s feedback to improve the rendering code. Keep the camera
+and terrain shape fixed. Capture and submit a fresh frame after each
+revision. Stop when Judge passes it or after five submissions. Show me
+the final frame and explain what changed.
 ```
 
 ## Install
