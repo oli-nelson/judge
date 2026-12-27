@@ -125,6 +125,10 @@ fn invalid_policy_and_tool_grants_rejected() {
         s.replace(
             "  reasoning: low",
             "  reasoning: low\n  capabilities: {web_search: true}",
+        )
+        .replace(
+            "confidential: false\nfeedback: observations",
+            "confidential: true\nfeedback: verdict_only",
         ),
         s.replace("codex-cli", "other"),
         s.replace("id: shape", "id: color"),
@@ -376,4 +380,175 @@ fn storage_failure_never_publishes_a_verdict() {
             .1["state"],
         "failed"
     );
+}
+
+fn edit_policy(dir: &Path, change: impl FnOnce(String) -> String) -> Result<Value, Error> {
+    let file = dir.join("policies/example/policy.yaml");
+    fs::write(&file, change(fs::read_to_string(&file)?))?;
+    registry::register(dir, &file, &dir.join("project"), true, &Stub)
+}
+
+#[test]
+fn compare_saved_candidates_and_detect_corrupt_dependencies() {
+    struct Model;
+    impl ModelBackend for Model {
+        fn judge(&self, r: Request) -> Result<Value, Error> {
+            if r.images.len() == 2 {
+                return Stub.judge(r);
+            }
+            assert_eq!(r.images.len(), 3);
+            assert!(!r.prompt.contains("run_"));
+            let red = image::load_from_memory(r.images[1])
+                .unwrap()
+                .to_rgb8()
+                .get_pixel(0, 0)[0]
+                == 255;
+            let obs = if red {
+                json!({"A":"red","B":"green"})
+            } else {
+                json!({"A":"green","B":"red"})
+            };
+            Ok(
+                json!({"criteria":[{"criterion":"shape","winner":"tie","observations":obs},
+                {"criterion":"color","winner":if red{"A"}else{"B"},"observations":obs}]}),
+            )
+        }
+    }
+    let (dir, input) = setup(false);
+    let home = dir.path();
+    edit_policy(home, |s| s.replace("max_runs: 1", "max_runs: 10")).unwrap();
+    let evaluate_once = || {
+        evaluate(home, "example", std::slice::from_ref(&input), &Model)
+            .unwrap()
+            .1
+    };
+    let left = evaluate_once();
+    let l = left["run_id"].as_str().unwrap();
+    let candidate = home.join("candidate.png");
+    RgbImage::from_pixel(512, 384, image::Rgb([0, 255, 0]))
+        .save(&candidate)
+        .unwrap();
+    let right = evaluate_once();
+    let r = right["run_id"].as_str().unwrap();
+    fs::write(&candidate, "no longer an image").unwrap();
+    let result = compare::compare(home, "example", l, r, &Model).unwrap().1;
+    assert_eq!(result["verdict"], "left");
+    assert_eq!(result["observations"]["left"], "red");
+    let id = result["run_id"].as_str().unwrap();
+    assert!(matches!(
+        compare::compare(home, "example", id, r, &Model),
+        Err(Error::Args)
+    ));
+    assert_eq!(evidence::verify(home, id, None).unwrap().0, 0);
+    let path = home
+        .join("runs")
+        .join(left["policy_version"].as_str().unwrap())
+        .join(l);
+    fs::write(path.join("candidate.png"), "changed").unwrap();
+    assert_eq!(evidence::verify(home, id, None).unwrap().0, 4);
+    assert!(matches!(
+        compare::compare(home, "example", l, r, &Model),
+        Err(Error::Corrupt)
+    ));
+    edit_policy(home, |s| s + "\n# next version\n").unwrap();
+    assert!(matches!(
+        compare::compare(home, "example", l, r, &Model),
+        Err(Error::Args)
+    ));
+}
+
+#[test]
+fn confidential_tie_skips_backend() {
+    let (dir, input) = setup(true);
+    let home = dir.path();
+    edit_policy(home, |s| s.replace("max_runs: 1", "max_runs: 3")).unwrap();
+    let args = [input];
+    let l = evaluate(home, "example", &args, &Stub).unwrap().1;
+    let r = evaluate(home, "example", &args, &Stub).unwrap().1;
+    let result = compare::compare(
+        home,
+        "example",
+        l["run_id"].as_str().unwrap(),
+        r["run_id"].as_str().unwrap(),
+        &Stub,
+    )
+    .unwrap()
+    .1;
+    assert_eq!(result["verdict"], "tie");
+    assert!(result.get("observation").is_none());
+    assert!(matches!(
+        evaluate(home, "example", &args, &Stub),
+        Err(Error::Budget)
+    ));
+}
+
+#[test]
+fn policy_capabilities_are_opt_in_and_pinned() {
+    let (dir, _) = setup(false);
+    let home = dir.path();
+    let change = |s: String| {
+        s.replace("  reasoning: low","  reasoning: low\n  capabilities: {mcp_servers: [docs], skills: [layout], web_search: true}")
+    };
+    assert!(matches!(edit_policy(home, change), Err(Error::Unsupported)));
+    let caps = home.join("capabilities");
+    fs::create_dir_all(caps.join("mcp")).unwrap();
+    fs::create_dir_all(caps.join("skills/layout")).unwrap();
+    fs::write(caps.join("mcp/docs.url"), "https://docs.example.org/mcp").unwrap();
+    fs::write(caps.join("skills/layout/SKILL.md"), "Consider alignment").unwrap();
+    let record = edit_policy(home, |s| s).unwrap();
+    assert!(registry::load(home, "example", &Stub).is_ok());
+    fs::write(
+        home.join("versions")
+            .join(record["policy_version"].as_str().unwrap())
+            .join("skill.layout.asset"),
+        "changed",
+    )
+    .unwrap();
+    assert!(matches!(
+        registry::load(home, "example", &Stub),
+        Err(Error::Integrity)
+    ));
+    assert!(codex::endpoint("https://user@other.host/path").is_err());
+}
+
+#[test]
+#[ignore = "runs the pinned macOS sandbox, no model"]
+fn trusted_capture() {
+    let (dir, input) = setup(false);
+    let home = dir.path();
+    fs::copy(home.join("candidate.png"), home.join("project/screen.png")).unwrap();
+    let script = home.join("policies/example/collect");
+    fs::write(
+        &script,
+        "#!/bin/sh\ncat \"$JUDGE_PROJECT/screen.png\" > \"$JUDGE_OUTPUT\"\n",
+    )
+    .unwrap();
+    let replace = |s: String| {
+        s.replace(
+            "{type: direct}",
+            r#"{type: capture, command: ["./collect"], timeout_seconds: 2}"#,
+        )
+    };
+    edit_policy(home, replace).unwrap();
+    assert!(matches!(
+        evaluate(home, "example", &[input], &Stub),
+        Err(Error::Args)
+    ));
+    let good = evaluate(home, "example", &[], &Stub).unwrap();
+    assert_eq!(good.0, 0, "{good:?}");
+    assert_eq!(good.1["checks"], "pass");
+    for (script_text, code) in [
+        ("exit 0", "capture_failed"),
+        ("sleep 5", "capture_timeout"),
+        (
+            "ln -s \"$JUDGE_PROJECT/screen.png\" \"$JUDGE_OUTPUT\"",
+            "capture_failed",
+        ),
+    ] {
+        fs::write(&script, format!("#!/bin/sh\n{script_text}\n")).unwrap();
+        edit_policy(home, |s| s).unwrap();
+        let (exit, out) = evaluate(home, "example", &[], &Stub).unwrap();
+        assert_eq!(exit, 4);
+        assert_eq!(out["error"]["code"], code);
+    }
 }

@@ -41,8 +41,14 @@ pub struct Input {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Source {
-    Policy { path: PathBuf },
+    Policy {
+        path: PathBuf,
+    },
     Direct {},
+    Capture {
+        command: Vec<String>,
+        timeout_seconds: u64,
+    },
 }
 
 #[derive(Deserialize)]
@@ -84,9 +90,9 @@ pub struct Model {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Capabilities {
-    mcp_servers: Vec<String>,
-    skills: Vec<String>,
-    web_search: bool,
+    pub mcp_servers: Vec<String>,
+    pub skills: Vec<String>,
+    pub web_search: bool,
 }
 
 pub fn valid_id(s: &str) -> bool {
@@ -110,10 +116,16 @@ impl Policy {
                 self.model.reasoning.as_str(),
                 "minimal" | "low" | "medium" | "high" | "xhigh"
             )
-            || caps.web_search
-            || !caps.skills.is_empty()
-            || !caps.mcp_servers.is_empty()
-            || (self.confidential && self.feedback != Feedback::VerdictOnly)
+            || !caps
+                .skills
+                .iter()
+                .chain(&caps.mcp_servers)
+                .all(|name| valid_id(name))
+            || (self.confidential
+                && (caps.web_search
+                    || !caps.skills.is_empty()
+                    || !caps.mcp_servers.is_empty()
+                    || self.feedback != Feedback::VerdictOnly))
             || self.criteria.is_empty()
             || self.inputs.is_empty()
         {
@@ -121,6 +133,18 @@ impl Policy {
         }
         let mut ids = HashSet::new();
         for input in &self.inputs {
+            if let Source::Capture {
+                command,
+                timeout_seconds,
+            } = &input.source
+            {
+                if *timeout_seconds == 0
+                    || command.first().is_none_or(|s| s.is_empty())
+                    || command.iter().any(|arg| arg.contains('\0'))
+                {
+                    return Err(Error::Policy);
+                }
+            }
             let c = &input.checks;
             if !valid_id(&input.id)
                 || !ids.insert(&input.id)

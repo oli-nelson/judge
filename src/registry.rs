@@ -58,9 +58,22 @@ fn manifest(raw: &[u8], assets: &BTreeMap<String, Vec<u8>>) -> Vec<u8> {
         .collect();
     json!({"schema_version":1,"policy_sha256":hash(raw),"assets":files,
         "instructions_sha256":hash(include_bytes!("engine.rs")),
-        "adapter_sha256":hash(include_bytes!("codex.rs"))})
+        "comparison_sha256":hash(include_bytes!("compare.rs")),"adapter_sha256":hash(include_bytes!("codex.rs"))})
     .to_string()
     .into_bytes()
+}
+
+fn resources(policy: &Policy) -> Vec<(String, String)> {
+    let caps = &policy.model.capabilities;
+    caps.skills
+        .iter()
+        .map(|id| (format!("skill.{id}"), format!("skills/{id}/SKILL.md")))
+        .chain(
+            caps.mcp_servers
+                .iter()
+                .map(|id| (format!("mcp.{id}"), format!("mcp/{id}.url"))),
+        )
+        .collect()
 }
 
 pub fn register(
@@ -82,15 +95,43 @@ pub fn register(
     let dest = assignment_file(home, &policy.id);
     let mut assets = BTreeMap::new();
     for input in &policy.inputs {
-        if let Source::Policy { path } = &input.source {
+        let path = match &input.source {
+            Source::Capture { command, .. } => Path::new(&command[0]),
+            Source::Policy { path } => path,
+            Source::Direct {} => continue,
+        };
+        {
             let resolved = base.join(path).canonicalize().map_err(|_| Error::Policy)?;
             if path.is_absolute() || !resolved.starts_with(base) || !resolved.is_file() {
                 return Err(Error::Policy);
             }
             let data = fs::read(resolved)?;
-            inputs::normalize(&data, &input.checks).map_err(|_| Error::Policy)?;
+            if matches!(input.source, Source::Policy { .. }) {
+                inputs::normalize(&data, &input.checks).map_err(|_| Error::Policy)?;
+            }
             assets.insert(input.id.clone(), data);
         }
+    }
+    for (key, relative) in resources(&policy) {
+        let dir = home
+            .join("capabilities")
+            .canonicalize()
+            .map_err(|_| Error::Unsupported)?;
+        let file = dir
+            .join(relative)
+            .canonicalize()
+            .map_err(|_| Error::Unsupported)?;
+        if !file.starts_with(&dir) {
+            return Err(Error::Unsupported);
+        }
+        let text = fs::read_to_string(file).map_err(|_| Error::Unsupported)?;
+        if text.trim().is_empty() {
+            return Err(Error::Unsupported);
+        }
+        if key.starts_with("mcp.") {
+            crate::codex::endpoint(text.trim())?;
+        }
+        assets.insert(key, text.into_bytes());
     }
     let evidence = &policy.evidence.directory;
     fs::create_dir_all(evidence)?;
@@ -152,12 +193,16 @@ pub fn load(home: &Path, id: &str, backend: &impl ModelBackend) -> Result<Instal
     }
     let mut assets = BTreeMap::new();
     for input in &policy.inputs {
-        if matches!(input.source, Source::Policy { .. }) {
+        if !matches!(input.source, Source::Direct {}) {
             assets.insert(
                 input.id.clone(),
                 fs::read(dir.join(format!("{}.asset", input.id))).map_err(|_| Error::Integrity)?,
             );
         }
+    }
+    for (key, _) in resources(&policy) {
+        let data = fs::read(dir.join(format!("{key}.asset"))).map_err(|_| Error::Integrity)?;
+        assets.insert(key, data);
     }
     if manifest(&raw, &assets) != installed_manifest {
         return Err(Error::Integrity);

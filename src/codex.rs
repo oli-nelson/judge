@@ -34,7 +34,22 @@ fn subscription() -> Result<PathBuf, Error> {
     Ok(path)
 }
 
-fn profile(home: &Path, inputs: &Path, auth: &Path) -> Result<String, Error> {
+pub fn endpoint(url: &str) -> Result<&str, Error> {
+    let rest = url.strip_prefix("https://").ok_or(Error::Unsupported)?;
+    let host = rest.split('/').next().ok_or(Error::Unsupported)?;
+    if !host.contains('.')
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+        || url.contains(['?', '#', '@', '\\'])
+        || url.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err(Error::Unsupported);
+    }
+    Ok(host)
+}
+
+fn profile(home: &Path, inputs: &Path, auth: &Path, domains: Value) -> Result<String, Error> {
     // Pass paths through TOML serialization, never interpolate them as configuration.
     let mut access = json!({":minimal":"read",":slash_tmp":"deny"});
     access[BINARY] = json!("read");
@@ -50,13 +65,13 @@ fn profile(home: &Path, inputs: &Path, auth: &Path) -> Result<String, Error> {
         "features":{"network_proxy":true},
         "permissions":{"judge":{
             "filesystem":access,
-            "network":{"enabled":true,"domains":{"chatgpt.com":"allow","auth.openai.com":"allow"}}
+            "network":{"enabled":true,"domains":domains}
         }}
     }))
     .map_err(|_| Error::Unsupported)
 }
 
-fn run(cmd: &mut Command, seconds: u64) -> Result<(), Error> {
+pub fn run(cmd: &mut Command, seconds: u64) -> Result<(), Error> {
     let mut child = cmd
         .process_group(0)
         .spawn()
@@ -87,7 +102,7 @@ fn run(cmd: &mut Command, seconds: u64) -> Result<(), Error> {
     }
 }
 
-fn sandbox(home: &Path, inputs: &Path) -> Command {
+pub fn sandbox(home: &Path, inputs: &Path) -> Command {
     let mut cmd = Command::new(BINARY);
     cmd.env_clear()
         .env("PATH", "/usr/bin:/bin")
@@ -133,14 +148,37 @@ impl ModelBackend for Codex {
         let inputs = temp.path().join("inputs");
         fs::create_dir(&home)?;
         fs::create_dir(&inputs)?;
-        fs::write(home.join("config.toml"), profile(&home, &inputs, &auth)?)?;
+        let caps = &policy.model.capabilities;
+        let mut domains = json!({"chatgpt.com":"allow","auth.openai.com":"allow"});
+        let mut servers = Vec::new();
+        for name in &caps.mcp_servers {
+            let url = std::str::from_utf8(&request.assets[&format!("mcp.{name}")])
+                .map_err(|_| Error::Integrity)?
+                .trim();
+            domains[endpoint(url)?] = json!("allow");
+            servers.push(format!("mcp_servers.{name}.url={}", json!(url)));
+        }
+        let mut prompt = String::new();
+        for name in &caps.skills {
+            let text = std::str::from_utf8(&request.assets[&format!("skill.{name}")])
+                .map_err(|_| Error::Integrity)?;
+            prompt.push_str(&format!("Owner-approved skill {name}:\n{text}\n"));
+        }
+        if servers.is_empty() && !caps.web_search {
+            prompt.push_str("Use no tools. ");
+        }
+        prompt.push_str(&request.prompt);
+        fs::write(
+            home.join("config.toml"),
+            profile(&home, &inputs, &auth, domains)?,
+        )?;
         // Never copy the login, send it on argv, or expose the rest of the real home.
         symlink(&auth, home.join("auth.json"))?;
         for (i, png) in images.iter().enumerate() {
             fs::write(inputs.join(format!("{i}.png")), png)?;
         }
         fs::write(inputs.join("response.json"), request.schema.to_string())?;
-        fs::write(inputs.join("prompt"), request.prompt)?;
+        fs::write(inputs.join("prompt"), prompt)?;
         let output = home.join("result.json");
         // Outer profile isolates the entire CLI. Inner read-only mode alone would
         // only constrain commands the model requested.
@@ -157,10 +195,13 @@ impl ModelBackend for Codex {
             "--sandbox",
             "read-only",
             "--web-search",
-            "disabled",
+            if caps.web_search { "live" } else { "disabled" },
             "-c",
             "approval_policy=\"never\"",
         ]);
+        for server in servers {
+            cmd.arg("-c").arg(server);
+        }
         for feature in [
             "shell_tool",
             "shell_snapshot",
@@ -229,7 +270,7 @@ mod tests {
         }
         fs::write(
             home.join("config.toml"),
-            profile(&home, &inputs, &auth).unwrap(),
+            profile(&home, &inputs, &auth, json!({"chatgpt.com":"allow"})).unwrap(),
         )
         .unwrap();
         let mut cmd = sandbox(&home, &inputs);

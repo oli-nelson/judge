@@ -45,6 +45,8 @@ and concurrent reservations. Only verified completed runs may be compared.
 
 ## 5. Advanced evaluation
 
+**Implemented.** Tests cover saved comparisons, confidentiality, capture failures and sandbox access.
+
 Add blind comparisons of saved submissions, trusted capture scripts and the
 full feedback controls. Verify that swapping presentation order preserves
 the public labels and that confidential submissions expose no model prose.

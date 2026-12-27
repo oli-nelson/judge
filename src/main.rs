@@ -1,4 +1,6 @@
+mod capture;
 mod codex;
+mod compare;
 mod engine;
 mod evidence;
 mod inputs;
@@ -20,6 +22,15 @@ use std::{
 #[derive(Parser)]
 #[command(version, about)]
 enum Cli {
+    /// Compare two completed evaluations of the same policy.
+    Compare {
+        #[arg(long)]
+        policy: String,
+        #[arg(long)]
+        left: String,
+        #[arg(long)]
+        right: String,
+    },
     /// Check saved evidence against the local registry.
     #[command(subcommand)]
     Evidence(EvidenceCmd),
@@ -71,6 +82,9 @@ enum Error {
     InvalidResponse,
     Storage,
     Integrity,
+    Corrupt,
+    Capture,
+    CaptureTimeout,
     Evidence,
 }
 
@@ -124,6 +138,17 @@ impl Error {
                 4,
                 "invalid_response",
                 "Codex returned an invalid judgement.",
+            ),
+            Self::Capture => (
+                4,
+                "capture_failed",
+                "The capture did not produce a usable output file.",
+            ),
+            Self::CaptureTimeout => (4, "capture_timeout", "The capture command timed out."),
+            Self::Corrupt => (
+                4,
+                "evidence_integrity_failed",
+                "Saved evidence is missing or changed.",
             ),
             Self::Integrity => (
                 4,
@@ -199,6 +224,7 @@ impl Response {
 
 struct Request<'a> {
     policy: &'a Policy,
+    assets: &'a std::collections::BTreeMap<String, Vec<u8>>,
     images: Vec<&'a [u8]>,
     schema: Value,
     prompt: String,
@@ -220,6 +246,11 @@ fn main() -> ExitCode {
                 Cli::Evidence(EvidenceCmd::Verify { run, policy_file }) => {
                     evidence::verify(&dir, &run, policy_file.as_deref())
                 }
+                Cli::Compare {
+                    policy,
+                    left,
+                    right,
+                } => compare::compare(&dir, &policy, &left, &right, &codex::Codex),
                 Cli::Evaluate { policy, input } => evaluate(&dir, &policy, &input, &codex::Codex),
                 Cli::Policy(PolicyCmd::Register {
                     file,

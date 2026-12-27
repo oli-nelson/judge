@@ -181,7 +181,36 @@ fn checked(path: &Path, expected: &str, component: &str) -> Result<Vec<u8>, Stri
     Ok(data)
 }
 
-fn inspect(entry: &Entry) -> Result<(), String> {
+pub struct Saved {
+    pub images: BTreeMap<String, Vec<u8>>,
+    pub record: Value,
+    pub digest: String,
+}
+
+pub fn selection(installed: &Installed, id: &str) -> Result<Saved, Error> {
+    let ledger = read(&installed.home)?;
+    let entry = ledger.get(id).ok_or(Error::Args)?;
+    if entry.assignment != installed.assignment || entry.state != State::Completed {
+        return Err(Error::Args);
+    }
+    let saved = inspect(entry).map_err(|_| Error::Corrupt)?;
+    let result = &saved.record["result"];
+    if result["operation"] != "evaluate"
+        || result["checks"] != "pass"
+        || !result["criteria"].is_array()
+        || !installed
+            .policy
+            .inputs
+            .iter()
+            .all(|i| saved.images.contains_key(&i.id))
+    {
+        return Err(Error::Args);
+    }
+    Ok(saved)
+}
+
+fn inspect(entry: &Entry) -> Result<Saved, String> {
+    let mut images = BTreeMap::new();
     let dir = &entry.path;
     let digest = entry.digest.as_deref().ok_or("state")?;
     let data = checked(&dir.join("record.json"), digest, "record")?;
@@ -199,11 +228,18 @@ fn inspect(entry: &Entry) -> Result<(), String> {
     if let Some(inputs) = record["inputs"].as_object() {
         for (id, meta) in inputs {
             if let Some(digest) = meta["normalized_sha256"].as_str() {
-                checked(&dir.join(format!("{id}.png")), digest, id)?;
+                images.insert(
+                    id.clone(),
+                    checked(&dir.join(format!("{id}.png")), digest, id)?,
+                );
             }
         }
     }
-    Ok(())
+    Ok(Saved {
+        images,
+        record,
+        digest: digest.to_owned(),
+    })
 }
 
 pub fn verify(home: &Path, id: &str, original: Option<&Path>) -> Result<(u8, Value), Error> {
@@ -211,8 +247,23 @@ pub fn verify(home: &Path, id: &str, original: Option<&Path>) -> Result<(u8, Val
     let ledger = read(home)?;
     let entry = ledger.get(id).ok_or(Error::Args)?;
     let mut mismatches = Vec::new();
-    if let Err(component) = inspect(entry) {
-        mismatches.push(component)
+    match inspect(entry) {
+        Err(component) => mismatches.push(component),
+        Ok(saved) => {
+            if let Some(sources) = saved.record["sources"].as_object() {
+                for (id, digest) in sources {
+                    let good = ledger.get(id).is_some_and(|e| {
+                        e.state == State::Completed
+                            && e.assignment == entry.assignment
+                            && e.digest.as_deref() == digest.as_str()
+                            && inspect(e).is_ok()
+                    });
+                    if !good {
+                        mismatches.push(format!("source:{id}"))
+                    }
+                }
+            }
+        }
     }
     if let Some(path) = original {
         if let Err(component) = checked(path, &entry.assignment.policy_sha256, "original_policy") {
