@@ -1,9 +1,13 @@
 # Judge
 
-Judge is a Rust CLI that checks images against a YAML policy using your Codex
-subscription. Give an agent a policy ID and the names of the files to submit.
-Judge checks the files locally, asks Codex to apply the rubric, and saves the
-verdict and supporting evidence.
+Judge is a Rust CLI that checks images against a YAML policy. Give an agent a
+policy ID and the names of the files to submit. Judge checks the files locally,
+asks the selected model to apply the rubric and saves the verdict and evidence.
+
+Use **Codex CLI, Claude Code or Gemini CLI**, or call the **OpenAI, Anthropic
+or Google Gemini API** directly. The [provider guide](doc/PROVIDERS.md) covers
+credentials, sandbox requirements and example model blocks. The five new
+adapters have been tested with local fixtures only.
 
 For example, a designer can register an approved screenshot and ask an agent to
 submit a new rendering. The agent runs one command without supplying the
@@ -26,7 +30,8 @@ cargo install --locked --path .
 judge --version
 ```
 
-**Codex CLI 0.180.0** is required to register or evaluate policies. Judge
+**Codex CLI 0.180.0** provides the sandbox for CLI backends and trusted
+capture commands. Direct API policies without capture can skip this step. Judge
 launches the native executable at a fixed path. Install the matching Codex
 distribution there, including its platform helpers. A shell alias or npm
 launcher on PATH is insufficient.
@@ -38,7 +43,7 @@ launcher on PATH is insufficient.
 | Linux x64 | `/opt/codex/0.180.0/bin/codex` |
 | Windows x64 | `C:\Program Files\Codex\0.180.0\bin\codex.exe` |
 
-For live evaluations, sign in with ChatGPT and check `codex login status`.
+For the `codex-cli` backend, sign in with ChatGPT and check `codex login status`.
 Judge needs a file-backed login in `$CODEX_HOME/auth.json` (default
 `~/.codex/auth.json`). API-key and keychain-only logins are unsupported.
 The terminal must allow Codex to create its sandbox. Check the
@@ -46,7 +51,9 @@ The terminal must allow Codex to create its sandbox. Check the
 
 ## Try it
 
-Run these examples from a source checkout with `judge` installed. The setup
+These examples default to Codex CLI. To use a different backend, [change the
+model block](doc/PROVIDERS.md#change-an-example) after setup and before registration.
+Run from a source checkout with `judge` installed. The setup
 program makes two policy bundles, a blue circle, a red circle and an undersized
 image in a new temporary directory. It prints the directory path. Set
 `JUDGE_HOME` to that path in a **fresh terminal** to keep the demo separate
@@ -89,7 +96,7 @@ This first run fails locally without a model call. The relevant JSON fields are
 ```
 
 Now submit two full-size images. These calls send the normalized images and
-rubric to Codex using your subscription. Expect a color failure for the red
+rubric to the configured provider. Expect a color failure for the red
 circle and a pass for the blue one. Save the two `run_id` values.
 
 ```sh

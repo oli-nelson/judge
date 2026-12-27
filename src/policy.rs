@@ -76,11 +76,49 @@ pub struct Criterion {
     pub requirement: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Backend {
+    CodexCli,
+    ClaudeCode,
+    GeminiCli,
+    OpenaiApi,
+    AnthropicApi,
+    GoogleApi,
+}
+
+impl Backend {
+    pub fn is_cli(self) -> bool {
+        matches!(self, Self::CodexCli | Self::ClaudeCode | Self::GeminiCli)
+    }
+
+    fn supports(self, effort: &str) -> bool {
+        if effort == "default" {
+            return true;
+        }
+        match self {
+            Self::CodexCli | Self::OpenaiApi => {
+                matches!(effort, "minimal" | "low" | "medium" | "high" | "xhigh")
+            }
+            Self::ClaudeCode | Self::AnthropicApi => {
+                matches!(effort, "low" | "medium" | "high" | "xhigh" | "max")
+            }
+            Self::GoogleApi => matches!(effort, "minimal" | "low" | "medium" | "high"),
+            Self::GeminiCli => false,
+        }
+    }
+}
+
+fn default_reasoning() -> String {
+    "default".into()
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Model {
-    pub backend: String,
+    pub backend: Backend,
     pub name: String,
+    #[serde(default = "default_reasoning")]
     pub reasoning: String,
     pub timeout_seconds: u64,
     #[serde(default)]
@@ -109,13 +147,18 @@ impl Policy {
             || !valid_id(&self.id)
             || self.max_runs == 0
             || !self.evidence.directory.is_absolute()
-            || self.model.backend != "codex-cli"
-            || self.model.name.trim().is_empty()
+            || self.model.name.is_empty()
+            || self.model.name.len() > 200
+            || !self.model.name.as_bytes()[0].is_ascii_alphanumeric()
+            || !self
+                .model
+                .name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
             || self.model.timeout_seconds == 0
-            || !matches!(
-                self.model.reasoning.as_str(),
-                "minimal" | "low" | "medium" | "high" | "xhigh"
-            )
+            || !self.model.backend.supports(&self.model.reasoning)
+            || (self.model.backend != Backend::CodexCli
+                && (caps.web_search || !caps.mcp_servers.is_empty()))
             || !caps
                 .skills
                 .iter()
@@ -130,6 +173,21 @@ impl Policy {
             || self.inputs.is_empty()
         {
             return Err(Error::Policy);
+        }
+        // Each candidate appears twice when comparing two evaluations.
+        let image_count: usize = self
+            .inputs
+            .iter()
+            .map(|i| {
+                if matches!(i.source, Source::Policy { .. }) {
+                    1
+                } else {
+                    2
+                }
+            })
+            .sum();
+        if image_count > 20 {
+            return Err(Error::Unsupported);
         }
         let mut ids = HashSet::new();
         for input in &self.inputs {

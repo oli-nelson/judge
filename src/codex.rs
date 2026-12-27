@@ -160,19 +160,8 @@ pub fn sandbox(home: &Path, inputs: &Path) -> Result<Command, Error> {
 }
 
 impl ModelBackend for Codex {
-    fn validate(&self, policy: &Policy) -> Result<(), Error> {
-        let count = policy
-            .inputs
-            .iter()
-            .map(|i| {
-                if matches!(i.source, crate::Source::Policy { .. }) {
-                    1
-                } else {
-                    2
-                }
-            })
-            .sum::<usize>();
-        if count > 20 || !Path::new(BINARY).is_file() {
+    fn validate(&self, _: &Policy) -> Result<(), Error> {
+        if !Path::new(BINARY).is_file() {
             return Err(Error::Unsupported);
         }
         Ok(())
@@ -262,11 +251,12 @@ impl ModelBackend for Codex {
             "skip_host_skill_discovery",
             "--model",
             &policy.model.name,
-            "--effort",
-            &policy.model.reasoning,
             "--output-schema",
             "response.json",
         ]);
+        if policy.model.reasoning != "default" {
+            cmd.args(["--effort", &policy.model.reasoning]);
+        }
         for i in 0..images.len() {
             cmd.arg("--image").arg(format!("{i}.png"));
         }

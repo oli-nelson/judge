@@ -32,18 +32,44 @@
       }
     },
     "model":{
-      "type":"object","additionalProperties":false,"required":["backend","name","reasoning","timeout_seconds"],
+      "type":"object","additionalProperties":false,"required":["backend","name","timeout_seconds"],
       "properties":{
-        "backend":{"const":"codex-cli"},"name":{"type":"string","minLength":1},
-        "reasoning":{"enum":["minimal","low","medium","high","xhigh"]},"timeout_seconds":{"$ref":"#/$defs/positive"},
+        "backend":{"enum":["codex-cli","claude-code","gemini-cli","openai-api","anthropic-api","google-api"]},
+        "name":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$"},
+        "reasoning":{"type":"string","default":"default"},
+        "timeout_seconds":{"$ref":"#/$defs/positive"},
         "capabilities":{"type":"object","additionalProperties":false,"properties":{
           "web_search":{"type":"boolean"},
           "skills":{"type":"array","items":{"$ref":"#/$defs/id"}},
           "mcp_servers":{"type":"array","items":{"$ref":"#/$defs/id"}}
         }}
-      }
+      },
+      "allOf":[
+        {
+          "if":{"properties":{"backend":{"enum":["codex-cli","openai-api"]}}},
+          "then":{"properties":{"reasoning":{"enum":["default","minimal","low","medium","high","xhigh"]}}}
+        },
+        {
+          "if":{"properties":{"backend":{"enum":["claude-code","anthropic-api"]}}},
+          "then":{"properties":{"reasoning":{"enum":["default","low","medium","high","xhigh","max"]}}}
+        },
+        {
+          "if":{"properties":{"backend":{"const":"google-api"}}},
+          "then":{"properties":{"reasoning":{"enum":["default","minimal","low","medium","high"]}}}
+        },
+        {
+          "if":{"properties":{"backend":{"const":"gemini-cli"}}},
+          "then":{"properties":{"reasoning":{"const":"default"}}}
+        },
+        {
+          "if":{"properties":{"backend":{"not":{"const":"codex-cli"}}}},
+          "then":{"properties":{"capabilities":{"properties":{
+            "web_search":{"const":false},"mcp_servers":{"maxItems":0}
+          }}}}
+        }
+      ]
     },
-    "evidence":{"type":"object","additionalProperties":false,"required":["directory"],"properties":{"directory":{"type":"string","pattern":"^/"}}},
+    "evidence":{"type":"object","additionalProperties":false,"required":["directory"],"properties":{"directory":{"type":"string","pattern":"^(/|[A-Za-z]:[\\\\/]|\\\\\\\\)"}}},
     "criteria":{"type":"array","minItems":1,"items":{
       "type":"object","additionalProperties":false,"required":["id","inputs","requirement"],
       "properties":{"id":{"$ref":"#/$defs/id"},"inputs":{"type":"array","minItems":1,"uniqueItems":true,"items":{"$ref":"#/$defs/id"}},"requirement":{"type":"string","minLength":1}}

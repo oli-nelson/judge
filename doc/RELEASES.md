@@ -60,7 +60,7 @@ separately. Repository development versions stay unchanged.
 
 ## Native checks
 
-The CI suite uses a test backend. Before a release, check the following on each
+The CI suite uses a test backend and loopback HTTP fixtures. Before a release, check the following on each
 target with the [specified Codex executable](../README.md#install).
 
 - **macOS** requires permission to create a sandbox and write to `/private/tmp`.
@@ -81,7 +81,7 @@ Extract the actual archive, check `judge --version`, install a skill in a
 temporary project, then follow the [quickstart](../README.md#try-it) with
 synthetic inputs. Confirm a local failure, a live visual pass and failure,
 two-file evaluation, comparison and evidence verification. Live evaluations
-use the signed-in subscription. A green build alone cannot certify these checks.
+use the selected account. Verify new providers with approved test data and credentials before relying on them. API usage may be billable. A green build alone cannot certify these checks.
 
 ## Repository permissions and recovery
 

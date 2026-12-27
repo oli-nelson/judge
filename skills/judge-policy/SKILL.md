@@ -27,8 +27,13 @@ evaluated against an existing policy, use the submission workflow instead.
    must pass. Put the most important first because comparison stops at the
    first non-tie. Count each candidate twice and each reference once toward
    the 20-image comparison limit.
-4. Choose a subscription-accessible vision model, effort, timeout and run
-   budget. Keep optional capabilities disabled unless the owner explicitly
+4. Choose the owner's authorized backend, vision model, timeout and budget.
+   Use `codex-cli`, `claude-code` or `gemini-cli` for sandboxed CLI execution.
+   Direct `openai-api`, `anthropic-api` and `google-api` requests may incur
+   API charges. Keep credentials outside policy files and commands. Omit
+   `reasoning` for provider defaults, especially with Gemini CLI. Only
+   `codex-cli` supports web search and MCP. All backends can receive approved
+   skill text. Keep optional capabilities disabled unless the owner explicitly
    approves them. Confidential policies require `feedback: verdict_only`,
    no MCP servers, no skills and no search. Observations may reveal the rubric
    and reference details. The provider receives normalized images and criteria

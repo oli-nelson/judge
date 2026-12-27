@@ -1,10 +1,13 @@
+mod api;
 mod capture;
+mod cli;
 mod codex;
 mod compare;
 mod engine;
 mod evidence;
 mod inputs;
 mod policy;
+mod providers;
 mod registry;
 mod skills;
 #[cfg(windows)]
@@ -82,6 +85,8 @@ enum Error {
     Conflict,
     SkillConflict,
     Auth,
+    ProviderAuth,
+    RateLimit,
     Unsupported,
     Input,
     Backend,
@@ -134,22 +139,36 @@ impl Error {
                 "subscription_required",
                 "A file-backed Codex ChatGPT login is required.",
             ),
+            Self::ProviderAuth => (
+                4,
+                "provider_auth_failed",
+                "The selected provider credentials are missing or rejected.",
+            ),
+            Self::RateLimit => (
+                4,
+                "provider_rate_limited",
+                "The selected provider rate or quota limit was reached.",
+            ),
             Self::Unsupported => (
                 4,
                 "backend_unsupported",
-                "The pinned Codex CLI or sandbox is unavailable.",
+                "The selected backend, configuration or sandbox is unavailable.",
             ),
             Self::Input => (
                 4,
                 "input_unavailable",
                 "The candidate must be a readable regular file.",
             ),
-            Self::Backend => (4, "backend_failed", "Sandboxed Codex evaluation failed."),
-            Self::Timeout => (4, "backend_timeout", "Codex exceeded the policy timeout."),
+            Self::Backend => (4, "backend_failed", "The selected model backend failed."),
+            Self::Timeout => (
+                4,
+                "backend_timeout",
+                "The model backend exceeded the policy timeout.",
+            ),
             Self::InvalidResponse => (
                 4,
                 "invalid_response",
-                "Codex returned an invalid judgement.",
+                "The model backend returned an invalid judgement.",
             ),
             Self::Capture => (
                 4,
@@ -235,6 +254,7 @@ impl Response {
 }
 
 struct Request<'a> {
+    launcher: Option<&'a cli::Launcher>,
     policy: &'a Policy,
     assets: &'a std::collections::BTreeMap<String, Vec<u8>>,
     images: Vec<&'a [u8]>,
@@ -264,14 +284,22 @@ fn dispatch(command: Cli) -> Result<(u8, Value), Error> {
             policy,
             left,
             right,
-        } => compare::compare(&state()?, &policy, &left, &right, &codex::Codex),
-        Cli::Evaluate { policy, input } => evaluate(&state()?, &policy, &input, &codex::Codex),
+        } => {
+            let home = state()?;
+            compare::compare(&home, &policy, &left, &right, &providers::Providers)
+        }
+        Cli::Evaluate { policy, input } => {
+            let home = state()?;
+            evaluate(&home, &policy, &input, &providers::Providers)
+        }
         Cli::Policy(PolicyCmd::Register {
             file,
             project,
             replace,
         }) => {
-            registry::register(&state()?, &file, &project, replace, &codex::Codex).map(|v| (0, v))
+            let home = state()?;
+            registry::register(&home, &file, &project, replace, &providers::Providers)
+                .map(|v| (0, v))
         }
     }
 }

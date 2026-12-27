@@ -24,7 +24,7 @@ fn decision(id: &str, verdict: Verdict) -> Decision {
     }
 }
 
-fn setup(confidential: bool) -> (TempDir, String) {
+pub(crate) fn setup(confidential: bool) -> (TempDir, String) {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("policies/example");
     fs::create_dir_all(&dir).unwrap();
@@ -138,8 +138,8 @@ fn invalid_policy_and_tool_grants_rejected() {
     ] {
         assert!(
             serde_yaml::from_str::<Policy>(&cfg)
-                .unwrap()
-                .validate()
+                .map_err(|_| Error::Policy)
+                .and_then(|p| p.validate())
                 .is_err()
         );
     }
@@ -658,4 +658,62 @@ fn settings_walkthrough_registers_and_accepts_the_documented_input() {
     .unwrap();
     assert_eq!(exit, 0);
     assert_eq!(result["violations"][0]["check"], "dimensions");
+}
+
+#[test]
+fn provider_policy_constraints_are_enforced_before_registration() {
+    let template = include_str!("../examples/policy.yaml")
+        .replace(
+            "EVIDENCE_PATH",
+            &serde_json::to_string(&env::temp_dir()).unwrap(),
+        )
+        .replace("  reasoning: low\n", "");
+    let valid =
+        |yaml: &str| serde_yaml::from_str::<Policy>(yaml).is_ok_and(|p| p.validate().is_ok());
+    for name in [
+        "claude-code",
+        "gemini-cli",
+        "openai-api",
+        "anthropic-api",
+        "google-api",
+    ] {
+        let yaml = template.replace("codex-cli", name);
+        assert!(valid(&yaml));
+        for bad in [
+            "  capabilities: {web_search: true}",
+            "  capabilities: {mcp_servers: [untrusted]}",
+            "  api_key: should-never-be-stored",
+            "  endpoint: https://example.com",
+            "  reasoning: bogus",
+        ] {
+            assert!(!valid(
+                &yaml.replace("model:\n", &format!("model:\n{bad}\n"))
+            ));
+        }
+        for bad in ["../other", "a?key=x", "--other", "https://example.com"] {
+            assert!(!valid(&yaml.replace("gpt-6.2-sol", bad)));
+        }
+        assert!(valid(&yaml.replace(
+            "model:\n",
+            "model:\n  capabilities: {skills: [layout]}\n"
+        )));
+    }
+}
+
+#[test]
+fn changing_an_installed_cli_invalidates_the_policy_snapshot() {
+    let (temp, _) = setup(false);
+    let home = temp.path();
+    fs::create_dir(home.join("bin")).unwrap();
+    let command = home
+        .join("bin")
+        .join(format!("claude{}", env::consts::EXE_SUFFIX));
+    fs::write(&command, "fixture version one").unwrap();
+    edit_policy(home, |s| s.replace("codex-cli", "claude-code")).unwrap();
+    registry::load(home, "example", &Stub).unwrap();
+    fs::write(&command, "fixture version two").unwrap();
+    assert!(matches!(
+        registry::load(home, "example", &Stub),
+        Err(Error::Integrity)
+    ));
 }

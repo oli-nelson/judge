@@ -22,6 +22,7 @@ fn evaluation_request<'a>(
     let labels:Vec<_>=policy.inputs.iter().map(|i|json!({"id":i.id,"role":if matches!(i.source,Source::Policy{..}){"reference"}else{"candidate"}})).collect();
     let data = json!({"images":labels,"criteria":policy.criteria});
     Request {
+        launcher: installed.launcher.as_ref(),
         policy,
         assets: &installed.assets,
         images: policy
@@ -111,7 +112,18 @@ pub fn execute(
     let mut record = json!({"schema_version":1,"policy":a.id,"policy_version":a.version,
         "run_id":reservation.id,"operation":operation});
     let mut evidence = json!({"assignment":a,"policy_sha256":a.policy_sha256,"manifest_sha256":a.version,
-        "started_at":reservation.started,"model":policy.model,"codex_version":codex::VERSION,"model_called":false});
+        "started_at":reservation.started,"model":policy.model,"model_called":false});
+    if policy.model.backend.is_cli()
+        || policy
+            .inputs
+            .iter()
+            .any(|i| matches!(i.source, Source::Capture { .. }))
+    {
+        evidence["sandbox"] = json!({"program":"codex","version":codex::VERSION});
+    }
+    if policy.model.backend == policy::Backend::CodexCli {
+        evidence["codex_version"] = json!(codex::VERSION);
+    }
     let run = reservation.path();
     let failure = || {
         let (exit, mut error) = Error::Evidence.response();

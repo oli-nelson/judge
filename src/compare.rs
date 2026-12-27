@@ -63,6 +63,7 @@ fn request<'a>(installed: &'a registry::Installed, a: &'a Saved, b: &'a Saved) -
         engine::INSTRUCTIONS
     );
     Request {
+        launcher: installed.launcher.as_ref(),
         policy,
         assets: &installed.assets,
         images,

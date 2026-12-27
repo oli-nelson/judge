@@ -33,7 +33,7 @@ to choose the model, reasoning level and release thresholds.
 Generalize the prototype to multiple named files, criterion-specific inputs,
 registered policies and project assignments. Complete deterministic checks,
 budget enforcement and the backend abstraction. Test the evaluator independently
-of Codex. Keep Codex CLI as the only v0.1 backend.
+of Codex. See the [provider guide](doc/PROVIDERS.md) for additional experimental adapters.
 
 ## 4. Evidence
 

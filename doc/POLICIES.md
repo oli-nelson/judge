@@ -123,7 +123,7 @@ installed manifests no longer match. Compare runs before replacing an assignment
 | `source.type: capture` | Run an owner-approved program to collect the image. See below. |
 | `checks` | List `png` and/or `jpeg`. Set positive byte and dimension limits. Width and height must match exactly after orientation. Choose `opaque` or `any` for alpha. Animated PNGs are rejected. |
 | `criteria` | Give each rule a requirement and a list of input IDs including at least one direct or captured image. Use every input. All images share one model context. |
-| `model` | Use `codex-cli`, an available model name, a positive timeout in seconds and reasoning of `minimal`, `low`, `medium`, `high` or `xhigh`. The expanded comparison may contain up to 20 images, counting each candidate twice. |
+| `model` | Select a [provider](PROVIDERS.md), an available vision model, a positive timeout in seconds and optional reasoning effort. The expanded comparison may contain up to 20 images, counting each candidate twice. |
 | `feedback`, `confidential` | Use `observations` for detailed feedback or `verdict_only` to suppress it. Confidential policies require `verdict_only` and disallow optional tools. |
 | `max_runs` | Positive budget per assignment and version. Local check failures, comparisons, backend failures and interrupted runs consume slots once reserved. |
 | `evidence.directory` | Absolute private directory for run records. Use a literal path. Judge does not expand environment variables or `~`. |
@@ -161,12 +161,15 @@ judge evaluate --policy settings
 
 ## Model access
 
-Judge starts an ephemeral Codex process with a disposable home and neutral
+The [provider guide](PROVIDERS.md) covers all six backends. All support
+approved skill text. Web search and MCP grants require `codex-cli`.
+
+For `codex-cli`, Judge starts an ephemeral Codex process with a disposable home and neutral
 image names. It disables shell tools, subagents, plugins and ambient skills.
 By default the network profile allows ChatGPT and authentication hosts.
 Judge has no unsandboxed or API billing fallback.
 
-For a nonconfidential policy, an owner can grant specific capabilities under
+For a nonconfidential Codex policy, an owner can grant specific capabilities under
 `model`. Enable only those required by the rubric.
 
 ```yaml
@@ -210,7 +213,7 @@ tie without a model call. A winning revision can still fail its own evaluation.
 | 0 | Read the verdict. For verification, check `verified` and the recorded run `state` separately. |
 | 2 | Check argument spelling and the direct input names returned by registration. |
 | 3 | Check YAML, reference files, project and evidence locations, assignment conflicts and remaining budget. |
-| 4 | Inspect `error.code`. Check the pinned CLI and sandbox, file-backed ChatGPT login, input readability, storage and evidence integrity. |
+| 4 | Inspect `error.code`. Check the selected provider credentials, CLI and sandbox if applicable, input readability, storage and evidence integrity. |
 
 If a run returns an error with a `run_id`, keep the ID for inspection.
 Do not infer a verdict from an operational failure.

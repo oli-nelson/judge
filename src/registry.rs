@@ -1,5 +1,7 @@
 use crate::{
-    Error, ModelBackend, hash, inputs,
+    Error, ModelBackend,
+    cli::Launcher,
+    hash, inputs,
     policy::{Policy, Source, valid_id},
 };
 use serde::{Deserialize, Serialize};
@@ -33,6 +35,7 @@ pub struct Assignment {
 }
 
 pub struct Installed {
+    pub launcher: Option<Launcher>,
     pub home: PathBuf,
     pub manifest: Vec<u8>,
     pub policy: Policy,
@@ -64,16 +67,30 @@ fn parse(raw: &[u8], backend: &impl ModelBackend) -> Result<Policy, Error> {
     Ok(policy)
 }
 
-fn manifest(raw: &[u8], assets: &BTreeMap<String, Vec<u8>>) -> Vec<u8> {
+fn manifest(
+    home: &Path,
+    raw: &[u8],
+    assets: &BTreeMap<String, Vec<u8>>,
+    kind: crate::policy::Backend,
+) -> Result<(Vec<u8>, Option<Launcher>), Error> {
     let files: BTreeMap<_, _> = assets
         .iter()
         .map(|(name, data)| (name, hash(data)))
         .collect();
-    json!({"schema_version":1,"policy_sha256":hash(raw),"assets":files,
+    let mut value = json!({"schema_version":1,"policy_sha256":hash(raw),"assets":files,
         "instructions_sha256":hash(include_bytes!("engine.rs")),
-        "comparison_sha256":hash(include_bytes!("compare.rs")),"adapter_sha256":hash(include_bytes!("codex.rs"))})
-    .to_string()
-    .into_bytes()
+        "comparison_sha256":hash(include_bytes!("compare.rs")),"adapter_sha256":crate::providers::adapter_hash(kind)});
+    let launcher = if matches!(
+        kind,
+        crate::policy::Backend::ClaudeCode | crate::policy::Backend::GeminiCli
+    ) {
+        let launcher = Launcher::resolve(home, kind)?;
+        value["launcher"] = launcher.fingerprint()?;
+        Some(launcher)
+    } else {
+        None
+    };
+    Ok((value.to_string().into_bytes(), launcher))
 }
 
 fn resources(policy: &Policy) -> Vec<(String, String)> {
@@ -152,7 +169,7 @@ pub fn register(
         return Err(Error::Policy);
     }
     tempfile::tempfile_in(evidence)?;
-    let manifest = manifest(&raw, &assets);
+    let (manifest, _) = manifest(home, &raw, &assets, policy.model.backend)?;
     let version = hash(&manifest);
     let _guard = crate::evidence::lock_registry(home)?;
     let a = Assignment {
@@ -217,10 +234,12 @@ pub fn load(home: &Path, id: &str, backend: &impl ModelBackend) -> Result<Instal
         let data = fs::read(dir.join(format!("{key}.asset"))).map_err(|_| Error::Integrity)?;
         assets.insert(key, data);
     }
-    if manifest(&raw, &assets) != installed_manifest {
+    let (expected, launcher) = manifest(home, &raw, &assets, policy.model.backend)?;
+    if expected != installed_manifest {
         return Err(Error::Integrity);
     }
     Ok(Installed {
+        launcher,
         home: home.to_owned(),
         manifest: installed_manifest,
         policy,

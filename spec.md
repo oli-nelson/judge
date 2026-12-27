@@ -34,11 +34,11 @@ in one state. It cannot establish that the buttons work.
 - Multiple named PNG or JPEG files per policy. Each comes from an installed
   policy asset, a direct submission or a trusted capture command.
 - Per-file checks, absolute evaluation and blind comparison of whole submissions.
-- One model backend in v0.1, an ephemeral sandboxed Codex CLI process.
+- Policy-selected sandboxed CLI or direct API model backend.
 - Policy-defined evidence storage with policy and file hashes for every run.
 - Bundled skills for writing policies and submitting work to Judge.
 
-Ranking, other file formats, additional backends and independent final review
+Ranking, other file formats and independent final review
 are later extensions. Judge does not edit the project or revert changes.
 
 ## 2. Example session
@@ -298,9 +298,9 @@ trait ModelBackend {
   never choose a fallback model, relax permissions or compute acceptance.
 - Keep secrets outside policy files, evidence and command arguments.
 
-### Codex CLI in v0.1
+### Codex CLI
 
-Reject every backend ID except `codex-cli` in v0.1. Each model call gets
+With `codex-cli`, each model call gets
 a new noninteractive, ephemeral Codex CLI instance.
 Pin a tested executable version. Use the [Codex CLI reference](https://developers.openai.com/codex/cli/reference/)
 and [configuration reference](https://developers.openai.com/codex/config-reference/)
@@ -338,18 +338,19 @@ choice adds process startup time, sandbox maintenance and version-specific
 checks for image delivery and tool restrictions. If subscription authentication
 is unavailable, return an error without switching to API billing.
 
-A direct API adapter could submit labeled images and omit tools in one
-request without launching a CLI. It would require separate credentials,
-provider-specific request and response handling and orchestration for skills.
-Revisit that option if the isolation tests fail or measured startup time or
-usage costs exceed the owner's limits.
+### Additional adapters
 
-### Planned adapters after v0.1
+The [provider guide](doc/PROVIDERS.md) defines the supported backend IDs,
+credentials and capability matrix. The registered policy chooses the backend
+for both operations. Registration validates local settings without making
+a live request. Never select another provider on failure.
 
-| Transport | Targets | Authentication and isolation |
-| --- | --- | --- |
-| API | OpenAI, Anthropic, Google Gemini | Evaluator-managed API key per provider, fresh request and no caller credentials. |
-| CLI | Claude Code, Google Gemini CLI | Same ephemeral sandbox and explicit capability rules as Codex CLI. |
+- `openai-api`, `anthropic-api` and `google-api` send ordered PNG images and
+  a response schema to fixed HTTPS endpoints using provider-specific keys.
+- `claude-code` and `gemini-cli` use the Codex sandbox with a disposable home
+  and provider-specific login. Pin the launcher digest at registration.
+- Additional adapters support approved skill text. Reject requests for web
+  search or MCP until those adapters can enforce the same restrictions.
 
 ## 6. Evaluation rules
 
