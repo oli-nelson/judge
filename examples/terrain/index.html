@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Alpine valley · terrain renderer</title>
+<style>
+  body { margin: 0; background: #182534; }
+  canvas { display: block; width: 100%; }
+</style>
+<canvas width="960" height="540"></canvas>
+<script>
+const canvas = document.querySelector("canvas");
+const ctx = canvas.getContext("2d", { alpha: false });
+const { width, height } = canvas;
+const camera = { focal: 680, horizon: 223, altitude: 42, center: 480 };
+
+// Fixed world and camera for comparing frames between builds.
+function hash(x, z) {
+  let n = Math.imul(x, 374761393) + Math.imul(z, 668265263);
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+function mix(a, b, t) { return a + (b - a) * t; }
+
+function noise(x, z) {
+  const i = Math.floor(x), j = Math.floor(z);
+  const u = x - i, v = z - j;
+  const top = mix(hash(i, j), hash(i + 1, j), u * u * (3 - 2 * u));
+  const bottom = mix(hash(i, j + 1), hash(i + 1, j + 1), u * u * (3 - 2 * u));
+  return mix(top, bottom, v * v * (3 - 2 * v));
+}
+
+function elevation(x, z) {
+  const river = Math.abs(x - 19 * Math.sin(z * 0.045));
+  const slopes = Math.max(0, river - 14) * (0.19 + noise(x / 60, z / 60) * 0.33);
+  const meadow = Math.max(0, 34 - z * 0.24);
+  const ridge = Math.max(0, 1 - Math.abs(z - 370) / 125);
+  const peaks = ridge * (112 - 0.61 * Math.min(Math.abs(x + 46), Math.abs(x - 70), Math.abs(x + 190))
+    + 36 * noise(x / 47, z / 38) + 17 * noise(x / 15, z / 15));
+  const hills = Math.max(meadow, slopes, peaks);
+  return hills * (0.8 + 0.28 * noise(x / 19, z / 23)) + 7 * noise(x / 15, z / 17) - 6;
+}
+
+// Start with flat material colors and a single pine silhouette.
+function shade(x, z, h) {
+  if (h <= 0) return [64, 149, 183];
+  if (h > 94) return [226, 236, 244];
+  if (h > 55) return [112, 115, 124];
+  return [106, 154, 76];
+}
+
+function pine(x, y, size) {
+  ctx.fillStyle = "#533e32";
+  ctx.fillRect(x - size * 0.04, y - size * 0.3, size * 0.08, size * 0.3);
+  ctx.fillStyle = "#215345";
+  ctx.beginPath();
+  ctx.moveTo(x, y - size);
+  ctx.lineTo(x + size * 0.23, y - size * 0.13);
+  ctx.lineTo(x - size * 0.23, y - size * 0.13);
+  ctx.fill();
+}
+
+function render() {
+  const { focal, horizon, altitude, center } = camera;
+  ctx.fillStyle = "#9ed5f6";
+  ctx.fillRect(0, 0, width, height);
+  const frame = ctx.getImageData(0, 0, width, height);
+  const trees = [];
+
+  // March from near to far. Each column only draws above its visible skyline.
+  for (let col = 0; col < width; col++) {
+    let top = height;
+    for (let z = 24; z < 475 && top > 0; z *= 1.0015) {
+      const x = (col - center) * z / focal;
+      const h = elevation(x, z);
+      const row = Math.max(0, Math.round(horizon + (altitude - Math.max(0, h)) * focal / z));
+      if (row >= top) continue;
+      const rgb = shade(x, z, h);
+      for (let y = row; y < top; y++) {
+        const offset = (y * width + col) * 4;
+        frame.data.set(rgb, offset);
+      }
+      top = row;
+      if (h > 2 && h < 50 && z > 85 && (z > 130 || Math.abs(x) > 24) && hash(col, row) < 0.0019) {
+        trees.push([col, row, (5 + 6 * hash(row, col)) * focal / z, z]);
+      }
+    }
+  }
+  ctx.putImageData(frame, 0, 0);
+  trees.sort((a, b) => b[3] - a[3]);
+  for (const tree of trees) pine(...tree);
+}
+
+render();
+</script>
+</html>

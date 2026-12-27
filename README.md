@@ -33,60 +33,69 @@ when comparing two saved revisions.
 
 ## Quick demo with agent skills
 
-At full health, the game’s HUD looks fine. When health drops to 8%, the
-bar shrinks and cuts off the counter. Give an agent the job of fixing it
-and let Judge decide when the fix is ready.
+Suppose you’re building a game. The terrain renderer draws the valley, but
+the mountains look flat and every pine is a triangle. How do you tell an
+agent when the scene looks good enough?
 
-| Before | After |
+| Starter renderer | One possible result |
 | --- | --- |
-| ![The full bar shows 100 / 100, but the critical bar shows only 8.](doc/images/health-before.png) | ![The same short red bar now shows the entire 8 / 100 counter.](doc/images/health-after.png) |
+| ![Flat bands of snow and rock above a river lined with triangular pines.](doc/images/terrain-start.png) | ![The same valley with sunlit rock faces, layered pines, meadow grass and distant haze.](doc/images/terrain-example.png) |
 
-To try it, [install Judge and its skills](#install) and open this repository
-in an agent that can take browser screenshots. The [HUD](examples/health-bar.html)
-is a single HTML file you can open directly in a browser.
+Give Judge **four reference images and one policy**. The agent submits a
+single frame. Judge checks each feature against its own reference. All
+four checks must pass, so a sunset can’t make up for a forest of triangles.
+
+| Terrain | Trees | Grass | Lighting |
+| --- | --- | --- | --- |
+| ![Rocky ridges with uneven snow cover.](examples/terrain/terrain.png) | ![Pines with layered branches.](examples/terrain/trees.png) | ![Clumps of grass in a meadow.](examples/terrain/grass.png) | ![Warm sunlight and hazy distant peaks.](examples/terrain/lighting.png) |
 
 ### Build a policy with an agent
 
-From the repository root, ask the agent to define what a player should see.
+[Install Judge and its skills](#install), then open this repository in an
+agent that can take browser screenshots. Ask it to adapt the [sample
+policy](examples/terrain/policy.yaml).
 
 ```text
-$judge-policy Draft a policy called health-bar with one direct input
-named hud, an opaque 512×256 PNG. Use Codex CLI and enable observations.
+$judge-policy Adapt examples/terrain/policy.yaml for my game. Keep the
+terrain-quality ID and the four public references. Compare the submitted
+frame with each reference separately. Match the quality of the materials,
+vegetation and light while allowing different camera angles and layouts.
+Publish the goals, keep detailed checks private and enable observations.
 
-Check both states in the same screenshot. FULL must show 100 / 100 on
-a full green bar. CRITICAL must show 8 / 100 on a bar with only 8% red
-fill. Both counters must be fully readable. Publish the expected states
-and keep the detailed rejection rules private.
-
-Save the draft as ../hud-review/policy.yaml with an absolute evidence
-path outside the project. Show me the draft and leave registration to me.
+Copy the four PNGs and the policy to ../terrain-review/. Set an absolute
+evidence path outside the project. Show me the draft and leave registration
+to me.
 ```
 
-Review the criteria, provider and evidence location, then register the
-policy once so every attempt uses the same rules.
+Review the criteria, model and evidence directory. Register the policy
+from the repository root to lock in the references for every attempt.
 
 ```sh
-judge policy register --file ../hud-review/policy.yaml --project "$PWD"
+judge policy register --file ../terrain-review/policy.yaml --project "$PWD"
 ```
 
-### Fix the HUD until Judge passes it
+### Improve the renderer until Judge passes the frame
 
 Start a fresh agent session in the same checkout with the same registry.
-The submission skill uses `judge policy describe` to read the required
-inputs and [public criteria](doc/POLICIES.md#control-what-agents-can-see).
+The [starter renderer](examples/terrain/index.html) runs in a browser
+without a game engine or build step.
 
 ```text
-$judge-submit Use the health-bar policy. Copy examples/health-bar.html
-to hud.html and open it in a browser. Capture the 512×256 viewport at
-1× scale as hud.png and submit hud=./hud.png before making any changes.
+$judge-submit Improve the terrain renderer in examples/terrain/index.html
+using the terrain-quality policy. Run this command and open the image
+at reference.path. Repeat for trees, grass and lighting.
 
-On fail, use the feedback to fix hud.html. Keep the health values and
-fill widths unchanged. Reload the page, take a fresh screenshot and
-resubmit. Never edit the screenshot.
+judge policy describe --policy terrain-quality --reference terrain
 
-On pass, return the fixed HTML, screenshot and run ID. Allow five
-evaluations total. On an error, an inconclusive verdict or five failed
-attempts, stop and explain what remains unresolved.
+Before editing, capture the canvas at 960×540 as frame.png and submit
+frame=./frame.png. On fail, use the observations to improve the rendering
+code. Keep the camera and height map fixed. Never draw the reference
+images into the scene or edit the screenshot.
+
+Reload, capture a fresh frame and resubmit after each change. Stop on
+pass and return the code changes, final frame and run ID. Allow five
+evaluations total. On error, inconclusive or five failures, stop and
+explain what still needs work.
 ```
 
 ## Install

@@ -1,0 +1,63 @@
+schema_version: 1
+id: terrain-quality
+inputs:
+  - id: terrain
+    public: true
+    source: {type: policy, path: terrain.png}
+    checks: {formats: [png], max_bytes: 4194304, width: 960, height: 540, alpha: opaque}
+  - id: trees
+    public: true
+    source: {type: policy, path: trees.png}
+    checks: {formats: [png], max_bytes: 4194304, width: 960, height: 540, alpha: opaque}
+  - id: grass
+    public: true
+    source: {type: policy, path: grass.png}
+    checks: {formats: [png], max_bytes: 4194304, width: 960, height: 540, alpha: opaque}
+  - id: lighting
+    public: true
+    source: {type: policy, path: lighting.png}
+    checks: {formats: [png], max_bytes: 4194304, width: 960, height: 540, alpha: opaque}
+  - id: frame
+    source: {type: direct}
+    checks: {formats: [png], max_bytes: 4194304, width: 960, height: 540, alpha: opaque}
+model:
+  backend: codex-cli
+  name: gpt-6.2-sol
+  reasoning: low
+  timeout_seconds: 90
+evidence:
+  directory: EVIDENCE_PATH
+criteria:
+  - id: mountains
+    inputs: [terrain, frame]
+    public: Match the reference's rocky relief and irregular snow line.
+    private: >-
+      The frame must show mountain ridges with distinct rock faces and snow
+      that follows the slopes. Require comparable relief and material detail
+      at the visible scale. Fail for flat horizontal bands of color.
+      Allow different peak shapes and framing.
+  - id: forest
+    inputs: [trees, frame]
+    public: Give the pines varied silhouettes and distinct layers of branches.
+    private: >-
+      Compare visible trees at similar distances. Nearby pines must show
+      branching silhouettes, varied heights and shaded foliage comparable
+      to the reference. Fail for repeated flat triangles. Allow simpler
+      distant trees and different placement.
+  - id: meadow
+    inputs: [grass, frame]
+    public: Show textured foreground grass with visible clumps and color variation.
+    private: >-
+      The foreground must show individual blades or tufts in patches of
+      varied color and density comparable to the reference at the frame's
+      scale. Fail for a flat fill or uniform pixel noise. Flowers are optional.
+  - id: atmosphere
+    inputs: [lighting, frame]
+    public: Use warm directional sunlight, cool shadows and distance haze.
+    private: >-
+      Look for consistent warm light on exposed slopes and trees, cooler
+      shaded areas and softer contrast on distant ridges, comparable to
+      the reference. Fail if the valley looks uniformly lit or haze hides
+      the landscape. Allow different sun positions and cloud shapes.
+confidential: false
+feedback: observations
