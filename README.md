@@ -56,15 +56,8 @@ agent that can take browser screenshots. Ask it to adapt the [sample
 policy](examples/terrain/policy.yaml).
 
 ```text
-$judge-policy Adapt examples/terrain/policy.yaml for my game. Keep the
-terrain-quality ID and the four public references. Compare the submitted
-frame with each reference separately. Match the quality of the materials,
-vegetation and light while allowing different camera angles and layouts.
-Publish the goals, keep detailed checks private and enable observations.
-
-Copy the four PNGs and the policy to ../terrain-review/. Set an absolute
-evidence path outside the project. Show me the draft and leave registration
-to me.
+$judge-policy Prepare the policy and four reference images from
+examples/terrain/ in ../terrain-review/. Show me the draft for review.
 ```
 
 Review the criteria, model and evidence directory. Register the policy
@@ -81,21 +74,9 @@ The [starter renderer](examples/terrain/index.html) runs in a browser
 without a game engine or build step.
 
 ```text
-$judge-submit Improve the terrain renderer in examples/terrain/index.html
-using the terrain-quality policy. Run this command and open the image
-at reference.path. Repeat for trees, grass and lighting.
-
-judge policy describe --policy terrain-quality --reference terrain
-
-Before editing, capture the canvas at 960×540 as frame.png and submit
-frame=./frame.png. On fail, use the observations to improve the rendering
-code. Keep the camera and height map fixed. Never draw the reference
-images into the scene or edit the screenshot.
-
-Reload, capture a fresh frame and resubmit after each change. Stop on
-pass and return the code changes, final frame and run ID. Allow five
-evaluations total. On error, inconclusive or five failures, stop and
-explain what still needs work.
+$judge-submit Improve the renderer in examples/terrain/index.html until
+it passes the terrain-quality policy. Keep the camera and terrain fixed.
+Submit a fresh screenshot after each change. Stop after five submissions.
 ```
 
 ## Install
