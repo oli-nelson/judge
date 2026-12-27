@@ -61,3 +61,9 @@ verified. Integration tests cover both scopes, conflicts and symlink rejection.
 Bundle the policy-authoring and submission skills. Test offline installation,
 both scopes and safe upgrades. Document setup and run the complete workflow
 from a fresh agent session using the installed skills.
+
+## Terminal reports
+
+**Implemented.** [`--pretty`](README.md#read-the-result) groups policy inputs,
+explains file check failures and shows per-criterion feedback when permitted.
+Agents continue to use the default JSON output.
