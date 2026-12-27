@@ -552,3 +552,18 @@ fn trusted_capture() {
         assert_eq!(out["error"]["code"], code);
     }
 }
+
+#[test]
+fn bundled_authoring_example_registers_without_private_data() {
+    let (dir, _) = setup(false);
+    let home = dir.path();
+    let value = edit_policy(home, |_| {
+        include_str!("../skills/judge-policy/references/example.yaml").replace(
+            "/var/lib/judge/evidence/example",
+            &serde_json::to_string(&home.join("sample-evidence")).unwrap(),
+        )
+    })
+    .unwrap();
+    assert_eq!(value["direct_inputs"], json!(["candidate"]));
+    assert!(!value.to_string().contains("reference.png"));
+}

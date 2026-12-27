@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Judge image policy v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version","id","inputs","model","evidence","criteria","confidential","feedback","max_runs"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "id": {"$ref":"#/$defs/id"},
+    "inputs": {
+      "type":"array","minItems":1,
+      "items":{
+        "type":"object","additionalProperties":false,"required":["id","source","checks"],
+        "properties":{
+          "id":{"$ref":"#/$defs/id"},
+          "source":{"oneOf":[
+            {"type":"object","additionalProperties":false,"required":["type"],"properties":{"type":{"const":"direct"}}},
+            {"type":"object","additionalProperties":false,"required":["type","path"],"properties":{"type":{"const":"policy"},"path":{"type":"string","minLength":1}}},
+            {"type":"object","additionalProperties":false,"required":["type","command","timeout_seconds"],"properties":{
+              "type":{"const":"capture"},"command":{"type":"array","minItems":1,"items":{"type":"string"}},"timeout_seconds":{"$ref":"#/$defs/positive"}
+            }}
+          ]},
+          "checks":{
+            "type":"object","additionalProperties":false,"required":["formats","max_bytes","width","height","alpha"],
+            "properties":{
+              "formats":{"type":"array","minItems":1,"items":{"enum":["png","jpeg"]}},
+              "max_bytes":{"$ref":"#/$defs/positive"},"width":{"$ref":"#/$defs/positive"},"height":{"$ref":"#/$defs/positive"},
+              "alpha":{"enum":["any","opaque"]}
+            }
+          }
+        }
+      }
+    },
+    "model":{
+      "type":"object","additionalProperties":false,"required":["backend","name","reasoning","timeout_seconds"],
+      "properties":{
+        "backend":{"const":"codex-cli"},"name":{"type":"string","minLength":1},
+        "reasoning":{"enum":["minimal","low","medium","high","xhigh"]},"timeout_seconds":{"$ref":"#/$defs/positive"},
+        "capabilities":{"type":"object","additionalProperties":false,"properties":{
+          "web_search":{"type":"boolean"},
+          "skills":{"type":"array","items":{"$ref":"#/$defs/id"}},
+          "mcp_servers":{"type":"array","items":{"$ref":"#/$defs/id"}}
+        }}
+      }
+    },
+    "evidence":{"type":"object","additionalProperties":false,"required":["directory"],"properties":{"directory":{"type":"string","pattern":"^/"}}},
+    "criteria":{"type":"array","minItems":1,"items":{
+      "type":"object","additionalProperties":false,"required":["id","inputs","requirement"],
+      "properties":{"id":{"$ref":"#/$defs/id"},"inputs":{"type":"array","minItems":1,"uniqueItems":true,"items":{"$ref":"#/$defs/id"}},"requirement":{"type":"string","minLength":1}}
+    }},
+    "confidential":{"type":"boolean"},
+    "feedback":{"enum":["observations","verdict_only"]},
+    "max_runs":{"$ref":"#/$defs/positive"}
+  },
+  "if":{"properties":{"confidential":{"const":true}}},
+  "then":{"properties":{"feedback":{"const":"verdict_only"},"model":{"properties":{"capabilities":{"properties":{
+    "web_search":{"const":false},"skills":{"maxItems":0},"mcp_servers":{"maxItems":0}
+  }}}}}},
+  "$defs":{"id":{"type":"string","pattern":"^[a-zA-Z0-9_-]{1,80}$"},"positive":{"type":"integer","minimum":1}}
+}

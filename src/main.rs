@@ -6,6 +6,7 @@ mod evidence;
 mod inputs;
 mod policy;
 mod registry;
+mod skills;
 use engine::evaluate;
 
 use clap::Parser;
@@ -22,6 +23,9 @@ use std::{
 #[derive(Parser)]
 #[command(version, about)]
 enum Cli {
+    /// Manage bundled skills for the calling agent.
+    #[command(subcommand)]
+    Skills(skills::Command),
     /// Compare two completed evaluations of the same policy.
     Compare {
         #[arg(long)]
@@ -74,6 +78,7 @@ enum Error {
     Policy,
     Budget,
     Conflict,
+    SkillConflict,
     Auth,
     Unsupported,
     Input,
@@ -106,6 +111,11 @@ impl Error {
                 3,
                 "invalid_policy",
                 "The policy or reference is missing, invalid or unsupported.",
+            ),
+            Self::SkillConflict => (
+                2,
+                "skill_conflict",
+                "Conflicting skill file or unsafe destination. Check the path before using --force.",
             ),
             Self::Conflict => (
                 3,
@@ -236,30 +246,37 @@ trait ModelBackend {
     fn judge(&self, request: Request<'_>) -> Result<Value, Error>;
 }
 
+fn dispatch(command: Cli) -> Result<(u8, Value), Error> {
+    let state = || {
+        env::var_os("JUDGE_HOME")
+            .map(PathBuf::from)
+            .or_else(|| env::home_dir().map(|p| p.join(".judge")))
+            .ok_or(Error::Policy)
+    };
+    match command {
+        Cli::Skills(cmd) => skills::run(cmd),
+        Cli::Evidence(EvidenceCmd::Verify { run, policy_file }) => {
+            evidence::verify(&state()?, &run, policy_file.as_deref())
+        }
+        Cli::Compare {
+            policy,
+            left,
+            right,
+        } => compare::compare(&state()?, &policy, &left, &right, &codex::Codex),
+        Cli::Evaluate { policy, input } => evaluate(&state()?, &policy, &input, &codex::Codex),
+        Cli::Policy(PolicyCmd::Register {
+            file,
+            project,
+            replace,
+        }) => {
+            registry::register(&state()?, &file, &project, replace, &codex::Codex).map(|v| (0, v))
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let result = match Cli::try_parse() {
-        Ok(command) => {
-            let home = env::var_os("JUDGE_HOME")
-                .map(PathBuf::from)
-                .or_else(|| env::home_dir().map(|p| p.join(".judge")));
-            home.ok_or(Error::Policy).and_then(|dir| match command {
-                Cli::Evidence(EvidenceCmd::Verify { run, policy_file }) => {
-                    evidence::verify(&dir, &run, policy_file.as_deref())
-                }
-                Cli::Compare {
-                    policy,
-                    left,
-                    right,
-                } => compare::compare(&dir, &policy, &left, &right, &codex::Codex),
-                Cli::Evaluate { policy, input } => evaluate(&dir, &policy, &input, &codex::Codex),
-                Cli::Policy(PolicyCmd::Register {
-                    file,
-                    project,
-                    replace,
-                }) => registry::register(&dir, &file, &project, replace, &codex::Codex)
-                    .map(|v| (0, v)),
-            })
-        }
+        Ok(command) => dispatch(command),
         Err(e) if !e.use_stderr() => {
             let _ = e.print();
             return ExitCode::SUCCESS;

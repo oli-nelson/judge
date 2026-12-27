@@ -1,7 +1,7 @@
 # Judge roadmap
 
 The [v0.1 specification](spec.md) defines the release requirements. Each phase
-below has a testable milestone. The prototype covers a subset of the release.
+below has a testable milestone. Phases 1 and 3–6 are implemented. Phase 2 was skipped.
 
 ## 1. Prototype
 
@@ -52,6 +52,11 @@ full feedback controls. Verify that swapping presentation order preserves
 the public labels and that confidential submissions expose no model prose.
 
 ## 6. Agent integration
+
+**Implemented.** Both [bundled skills](README.md#install-the-agent-skills)
+passed validation and were discovered in a fresh Codex session. The submission
+command from that session passed on the matching fixture, and the saved record
+verified. Integration tests cover both scopes, conflicts and symlink rejection.
 
 Bundle the policy-authoring and submission skills. Test offline installation,
 both scopes and safe upgrades. Document setup and run the complete workflow

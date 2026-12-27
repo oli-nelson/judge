@@ -30,6 +30,34 @@ Exit code 0 means the evaluation completed, including a failed or
 inconclusive judgement. Codes 2, 3 and 4 indicate invalid arguments,
 policy or budget errors, and operational failures respectively.
 
+## Install the agent skills
+
+After testing the example, use `cargo install --locked --path .` to put
+`judge` on your Cargo bin path. The binary contains both skills, so installing
+them works offline without an assignment or model login.
+
+```sh
+# Both skills for the current user
+judge skills install
+
+# Only the submission skill in the current project
+judge skills install judge-submit --scope project
+
+# Only the policy authoring skill for this user
+judge skills install judge-policy --scope user
+```
+
+Open a fresh agent session in the project. Ask `$judge-policy` to draft a
+policy and provide a public submission contract. Once the owner registers
+it, ask `$judge-submit` to evaluate a candidate with that policy ID. Neither
+skill grants administration privileges or changes the internal judge's tools.
+
+User installs use `$HOME/.agents/skills`. Project installs use
+`./.agents/skills` from the directory where you invoke Judge. Reinstalling
+identical content is a no-op. Check local edits before using `--force` to
+replace bundled files. The installer refuses symlink destinations and
+preserves unrelated files.
+
 ## Policy and evidence
 
 Registration installs a snapshot in `$JUDGE_HOME` (default `~/.judge`).
@@ -102,7 +130,8 @@ trusted destinations. Changes require re-registration.
 ### Evidence
 
 The example stores records under
-`$JUDGE_HOME/evidence/<policy_version>/<run_id>/`. Before starting work Judge charges a slot in the local ledger.
+`$JUDGE_HOME/evidence/<policy_version>/<run_id>/`. Before starting work
+Judge charges a slot in the local ledger.
 A completed run has a verified record digest. Failed and interrupted runs
 remain charged. The next evaluation or verification marks abandoned reservations
 interrupted. Inspect a run by substituting its JSON run ID below.
@@ -124,9 +153,13 @@ hosts by default. The inner session runs with shell tools, plugins and
 subagents disabled, without loading user configuration. Judge does not
 fall back to API billing or unsandboxed execution.
 
-This prototype assumes cooperative local users. Anyone with the same file
-access can change policies, evidence and budget reservations. The hashes
-record what was evaluated. Evidence checks require an intact registry.
+## Limitations
+
+The standalone CLI uses the invoking account. Owner and submitter roles are
+workflow conventions within that account. The model sandbox and feedback
+filtering do not restrict an agent's direct access to local state. Evidence
+verification relies on the registry remaining intact. Model
+quality has only been smoke-tested. The human-labelled benchmark was skipped.
 
 ## Check the build
 
