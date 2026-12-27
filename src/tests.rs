@@ -1,5 +1,6 @@
 use super::*;
 use image::RgbImage;
+use std::fs;
 use tempfile::TempDir;
 
 struct Stub;
@@ -170,9 +171,13 @@ fn validate_each_criterion_once_and_prioritize_failures() {
 
 #[test]
 fn concurrent_budget() {
-    let dir = tempfile::tempdir().unwrap();
+    let (dir, _) = setup(false);
+    let mut installed = registry::load(dir.path(), "example", &Stub).unwrap();
+    installed.policy.max_runs = 2;
     std::thread::scope(|s| {
-        let jobs: Vec<_> = (0..8).map(|_| s.spawn(|| reserve(dir.path(), 2))).collect();
+        let jobs: Vec<_> = (0..8)
+            .map(|_| s.spawn(|| evidence::reserve(&installed)))
+            .collect();
         assert_eq!(
             jobs.into_iter()
                 .map(|j| j.join().unwrap())
@@ -289,5 +294,86 @@ fn multi_file_binding_is_order_independent_and_scoped() {
             .unwrap()
             .0,
         0
+    );
+}
+
+#[test]
+fn detect_changes_in_original_installed_and_saved_files() {
+    let (dir, input) = setup(false);
+    let home = dir.path();
+    let original = home.join("policies/example/policy.yaml");
+    let (_, run) = evaluate(home, "example", &[input], &Stub).unwrap();
+    let id = run["run_id"].as_str().unwrap();
+    let version = run["policy_version"].as_str().unwrap();
+    let saved = home.join("runs").join(version).join(id);
+    assert_eq!(evidence::verify(home, id, Some(&original)).unwrap().0, 0);
+    fs::write(&original, "# new source").unwrap();
+    assert_eq!(evidence::verify(home, id, Some(&original)).unwrap().0, 4);
+    for filename in [
+        "policy.yaml",
+        "manifest.json",
+        "candidate.png",
+        "reference.png",
+        "record.json",
+    ] {
+        let file = saved.join(filename);
+        let before = fs::read(&file).unwrap();
+        fs::write(&file, "modified").unwrap();
+        assert_eq!(evidence::verify(home, id, None).unwrap().0, 4);
+        fs::write(file, before).unwrap();
+    }
+    for filename in ["policy.yaml", "manifest.json", "reference.asset"] {
+        let file = home.join("versions").join(version).join(filename);
+        let before = fs::read(&file).unwrap();
+        fs::write(&file, "modified").unwrap();
+        assert!(matches!(
+            registry::load(home, "example", &Stub),
+            Err(Error::Integrity)
+        ));
+        fs::write(file, before).unwrap();
+    }
+    assert_eq!(evidence::verify(home, id, None).unwrap().0, 0);
+}
+
+#[test]
+fn recovery_skips_live_runs_and_never_promotes_orphans() {
+    let (dir, _) = setup(false);
+    let home = dir.path();
+    let mut installed = registry::load(home, "example", &Stub).unwrap();
+    installed.policy.max_runs = 3;
+    let live = evidence::reserve(&installed).unwrap();
+    let early = evidence::reserve(&installed).unwrap().id.clone();
+    let late = evidence::reserve(&installed).unwrap();
+    late.prepare(&installed).unwrap();
+    fs::write(late.path().join("record.json"), "{}").unwrap();
+    let orphan = late.id.clone();
+    drop(late);
+    for id in [&early, &orphan] {
+        let (exit, result) = evidence::verify(home, id, None).unwrap();
+        assert_eq!(exit, 4);
+        assert_eq!(result["state"], "interrupted");
+    }
+    assert_eq!(
+        evidence::verify(home, &live.id, None).unwrap().1["state"],
+        "pending"
+    );
+    assert!(matches!(evidence::reserve(&installed), Err(Error::Budget)));
+}
+
+#[test]
+fn storage_failure_never_publishes_a_verdict() {
+    let (dir, input) = setup(false);
+    let home = dir.path();
+    fs::rename(home.join("runs"), home.join("unavailable")).unwrap();
+    fs::write(home.join("runs"), "no directory").unwrap();
+    let (exit, result) = evaluate(home, "example", &[input], &Stub).unwrap();
+    assert_eq!(exit, 4);
+    assert_eq!(result["error"]["code"], "evidence_write_failed");
+    assert!(result.get("verdict").is_none());
+    assert_eq!(
+        evidence::verify(home, result["run_id"].as_str().unwrap(), None)
+            .unwrap()
+            .1["state"],
+        "failed"
     );
 }

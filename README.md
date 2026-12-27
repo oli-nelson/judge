@@ -46,10 +46,18 @@ inputs per criterion. All share one model context. The adapter limits the
 expanded comparison to 20 images. Tool grants are currently rejected.
 
 The example stores records under
-`$JUDGE_HOME/evidence/<policy_version>/<run_id>/`. Each directory reserves
-one budget slot, even if execution fails. Run IDs are local to the version.
-Inspect `record.json`, the policy snapshot and any normalized PNGs there.
-Treat this directory as private. Even with verdict-only feedback, evidence
+`$JUDGE_HOME/evidence/<policy_version>/<run_id>/`. Before starting work Judge charges a slot in the local ledger.
+A completed run has a verified record digest. Failed and interrupted runs
+remain charged. The next evaluation or verification marks abandoned reservations
+interrupted. Inspect a run by substituting its JSON run ID below.
+
+```sh
+target/debug/judge evidence verify --run RUN_ID --policy-file "$JUDGE_HOME/policies/example/policy.yaml"
+```
+
+Omit `--policy-file` to verify only the stored record, policy snapshot,
+manifest and normalized image files. The ledger lives outside evidence.
+Treat both locations as private. Even with verdict-only feedback, evidence
 retains model observations. The example directory is temporary and may be
 removed by the OS.
 
@@ -62,9 +70,7 @@ fall back to API billing or unsandboxed execution.
 
 This prototype assumes cooperative local users. Anyone with the same file
 access can change policies, evidence and budget reservations. The hashes
-record what was evaluated. An independent trusted registry, assignment
-management, crash recovery, capture, comparison and skill installation
-are future work.
+record what was evaluated. Evidence checks require an intact registry. Capture, comparison and skill installation are future work.
 
 ## Check the build
 

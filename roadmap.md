@@ -37,6 +37,8 @@ of Codex. Keep Codex CLI as the only v0.1 backend.
 
 ## 4. Evidence
 
+**Implemented.** Tests cover altered snapshots, failed storage, concurrent reservations and interrupted runs.
+
 Pin policies and asset manifests, verify evidence against separate registry
 digests and implement the owner verification command. Exercise crash recovery
 and concurrent reservations. Only verified completed runs may be compared.

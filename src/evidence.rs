@@ -1,0 +1,228 @@
+use crate::{
+    Error, hash,
+    registry::{self, Assignment, Installed},
+};
+use nix::fcntl::{Flock, FlockArg};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    fs::{self, File},
+    os::unix::fs::DirBuilderExt,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum State {
+    Pending,
+    Completed,
+    Failed,
+    Interrupted,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Entry {
+    assignment: Assignment,
+    path: PathBuf,
+    state: State,
+    digest: Option<String>,
+    started: u64,
+}
+
+type Ledger = BTreeMap<String, Entry>;
+
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn lock_file(home: &Path, name: &str) -> Result<File, Error> {
+    fs::create_dir_all(home.join("locks"))?;
+    Ok(File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(home.join("locks").join(name))?)
+}
+
+pub fn lock_registry(home: &Path) -> Result<Flock<File>, Error> {
+    Flock::lock(lock_file(home, "registry")?, FlockArg::LockExclusive).map_err(|_| Error::Storage)
+}
+
+fn read(home: &Path) -> Result<Ledger, Error> {
+    match fs::read(home.join("ledger.json")) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| Error::Storage),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Ledger::new()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn save(home: &Path, ledger: &Ledger) -> Result<(), Error> {
+    registry::publish(
+        &home.join("ledger.json"),
+        &serde_json::to_vec(ledger).map_err(|_| Error::Storage)?,
+    )
+}
+
+// A pending entry is itself the charge. Never infer death from an expired timestamp.
+pub fn recover(home: &Path) -> Result<(), Error> {
+    let _guard = lock_registry(home)?;
+    let mut ledger = read(home)?;
+    let mut changed = false;
+    for (id, entry) in &mut ledger {
+        if entry.state != State::Pending {
+            continue;
+        }
+        let _lock = match Flock::lock(lock_file(home, id)?, FlockArg::LockExclusiveNonblock) {
+            Ok(lock) => lock,
+            Err((_, nix::errno::Errno::EAGAIN)) => continue,
+            Err(_) => return Err(Error::Storage),
+        };
+        // Renaming is best effort. Registry state alone excludes partial files.
+        let _ = fs::rename(&entry.path, entry.path.with_extension("interrupted"));
+        entry.state = State::Interrupted;
+        changed = true;
+    }
+    if changed {
+        save(home, &ledger)?
+    }
+    Ok(())
+}
+
+pub struct Reservation {
+    pub id: String,
+    pub started: u64,
+    home: PathBuf,
+    path: PathBuf,
+    _lock: Flock<File>,
+}
+
+pub fn reserve(installed: &Installed) -> Result<Reservation, Error> {
+    let home = &installed.home;
+    let a = &installed.assignment;
+    recover(home)?;
+    let _guard = lock_registry(home)?;
+    let mut ledger = read(home)?;
+    if ledger.values().filter(|r| r.assignment == *a).count() >= installed.policy.max_runs as usize
+    {
+        return Err(Error::Budget);
+    }
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|_| Error::Storage)?;
+    let id = format!("run_{:032x}", u128::from_be_bytes(bytes));
+    if ledger.contains_key(&id) {
+        return Err(Error::Storage);
+    }
+    let lock =
+        Flock::lock(lock_file(home, &id)?, FlockArg::LockExclusive).map_err(|_| Error::Storage)?;
+    let path = installed
+        .policy
+        .evidence
+        .directory
+        .join(&a.version)
+        .join(&id);
+    let started = now();
+    ledger.insert(
+        id.clone(),
+        Entry {
+            assignment: a.clone(),
+            state: State::Pending,
+            path: path.clone(),
+            digest: None,
+            started,
+        },
+    );
+    save(home, &ledger)?;
+    Ok(Reservation {
+        id,
+        home: home.clone(),
+        path,
+        started,
+        _lock: lock,
+    })
+}
+
+impl Reservation {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+    pub fn prepare(&self, installed: &Installed) -> Result<(), Error> {
+        fs::create_dir_all(self.path.parent().unwrap())?;
+        fs::DirBuilder::new().mode(0o700).create(&self.path)?;
+        registry::publish(&self.path.join("policy.yaml"), &installed.raw)?;
+        registry::publish(&self.path.join("manifest.json"), &installed.manifest)
+    }
+    pub fn finish(&self, digest: Option<String>, success: bool) -> Result<(), Error> {
+        let _guard = lock_registry(&self.home)?;
+        let mut ledger = read(&self.home)?;
+        let entry = ledger.get_mut(&self.id).ok_or(Error::Storage)?;
+        if entry.state != State::Pending || (success && digest.is_none()) {
+            return Err(Error::Storage);
+        }
+        entry.state = if success {
+            State::Completed
+        } else {
+            State::Failed
+        };
+        entry.digest = digest;
+        save(&self.home, &ledger)
+    }
+}
+
+fn checked(path: &Path, expected: &str, component: &str) -> Result<Vec<u8>, String> {
+    let data = fs::read(path).map_err(|_| component.to_owned())?;
+    if hash(&data) != expected {
+        return Err(component.to_owned());
+    }
+    Ok(data)
+}
+
+fn inspect(entry: &Entry) -> Result<(), String> {
+    let dir = &entry.path;
+    let digest = entry.digest.as_deref().ok_or("state")?;
+    let data = checked(&dir.join("record.json"), digest, "record")?;
+    let record: Value = serde_json::from_slice(&data).map_err(|_| "record")?;
+    checked(
+        &dir.join("policy.yaml"),
+        &entry.assignment.policy_sha256,
+        "policy",
+    )?;
+    checked(
+        &dir.join("manifest.json"),
+        &entry.assignment.version,
+        "manifest",
+    )?;
+    if let Some(inputs) = record["inputs"].as_object() {
+        for (id, meta) in inputs {
+            if let Some(digest) = meta["normalized_sha256"].as_str() {
+                checked(&dir.join(format!("{id}.png")), digest, id)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn verify(home: &Path, id: &str, original: Option<&Path>) -> Result<(u8, Value), Error> {
+    recover(home)?;
+    let ledger = read(home)?;
+    let entry = ledger.get(id).ok_or(Error::Args)?;
+    let mut mismatches = Vec::new();
+    if let Err(component) = inspect(entry) {
+        mismatches.push(component)
+    }
+    if let Some(path) = original {
+        if let Err(component) = checked(path, &entry.assignment.policy_sha256, "original_policy") {
+            mismatches.push(component)
+        }
+    }
+    let valid = mismatches.is_empty();
+    let mut result = json!({"schema_version":1,"verified":valid,"run_id":id,"state":entry.state,"mismatches":mismatches});
+    if !valid {
+        result["error"] = json!({"code":"evidence_integrity_failed","message":"Evidence is missing, incomplete or changed."});
+    }
+    Ok((if valid { 0 } else { 4 }, result))
+}

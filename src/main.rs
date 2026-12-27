@@ -1,5 +1,6 @@
 mod codex;
 mod engine;
+mod evidence;
 mod inputs;
 mod policy;
 mod registry;
@@ -11,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    env, fs, io,
+    env, io,
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -19,6 +20,9 @@ use std::{
 #[derive(Parser)]
 #[command(version, about)]
 enum Cli {
+    /// Check saved evidence against the local registry.
+    #[command(subcommand)]
+    Evidence(EvidenceCmd),
     /// Register a policy and its project assignment.
     #[command(subcommand)]
     Policy(PolicyCmd),
@@ -28,6 +32,16 @@ enum Cli {
         policy: String,
         #[arg(long, value_name = "NAME=PATH")]
         input: Vec<String>,
+    },
+}
+
+#[derive(clap::Subcommand)]
+enum EvidenceCmd {
+    Verify {
+        #[arg(long)]
+        run: String,
+        #[arg(long)]
+        policy_file: Option<PathBuf>,
     },
 }
 
@@ -56,6 +70,8 @@ enum Error {
     Timeout,
     InvalidResponse,
     Storage,
+    Integrity,
+    Evidence,
 }
 
 impl From<io::Error> for Error {
@@ -108,6 +124,16 @@ impl Error {
                 4,
                 "invalid_response",
                 "Codex returned an invalid judgement.",
+            ),
+            Self::Integrity => (
+                4,
+                "policy_integrity_failed",
+                "Installed policy or assets failed integrity checks.",
+            ),
+            Self::Evidence => (
+                4,
+                "evidence_write_failed",
+                "Could not commit judgement evidence.",
             ),
             Self::Storage => (
                 4,
@@ -184,23 +210,6 @@ trait ModelBackend {
     fn judge(&self, request: Request<'_>) -> Result<Value, Error>;
 }
 
-// Exclusive directory creation reserves a slot even across concurrent CLI processes.
-// This prototype leaves interrupted reservations in place and never retries a call.
-fn reserve(dir: &Path, max_runs: u32) -> Result<PathBuf, Error> {
-    fs::create_dir_all(dir)?;
-    for slot in 1..=max_runs {
-        let path = dir.join(format!("run_{slot:04}"));
-        let mut builder = fs::DirBuilder::new();
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        match builder.create(&path) {
-            Ok(()) => return Ok(path),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e.into()),
-        }
-    }
-    Err(Error::Budget)
-}
-
 fn main() -> ExitCode {
     let result = match Cli::try_parse() {
         Ok(command) => {
@@ -208,6 +217,9 @@ fn main() -> ExitCode {
                 .map(PathBuf::from)
                 .or_else(|| env::home_dir().map(|p| p.join(".judge")));
             home.ok_or(Error::Policy).and_then(|dir| match command {
+                Cli::Evidence(EvidenceCmd::Verify { run, policy_file }) => {
+                    evidence::verify(&dir, &run, policy_file.as_deref())
+                }
                 Cli::Evaluate { policy, input } => evaluate(&dir, &policy, &input, &codex::Codex),
                 Cli::Policy(PolicyCmd::Register {
                     file,

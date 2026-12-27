@@ -11,15 +11,18 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 pub struct Assignment {
     pub id: String,
     pub version: String,
+    pub policy_sha256: String,
     pub project: PathBuf,
     pub uid: u32,
 }
 
 pub struct Installed {
+    pub home: PathBuf,
+    pub manifest: Vec<u8>,
     pub policy: Policy,
     pub raw: Vec<u8>,
     pub assignment: Assignment,
@@ -46,6 +49,18 @@ fn parse(raw: &[u8], backend: &impl ModelBackend) -> Result<Policy, Error> {
     policy.validate()?;
     backend.validate(&policy)?;
     Ok(policy)
+}
+
+fn manifest(raw: &[u8], assets: &BTreeMap<String, Vec<u8>>) -> Vec<u8> {
+    let files: BTreeMap<_, _> = assets
+        .iter()
+        .map(|(name, data)| (name, hash(data)))
+        .collect();
+    json!({"schema_version":1,"policy_sha256":hash(raw),"assets":files,
+        "instructions_sha256":hash(include_bytes!("engine.rs")),
+        "adapter_sha256":hash(include_bytes!("codex.rs"))})
+    .to_string()
+    .into_bytes()
 }
 
 pub fn register(
@@ -83,13 +98,12 @@ pub fn register(
         return Err(Error::Policy);
     }
     tempfile::tempfile_in(evidence)?;
-    let mut key = hash(&raw);
-    for bytes in assets.values() {
-        key.push_str(&hash(bytes));
-    }
-    let version = hash(key.as_bytes());
+    let manifest = manifest(&raw, &assets);
+    let version = hash(&manifest);
+    let _guard = crate::evidence::lock_registry(home)?;
     let a = Assignment {
         id: policy.id.clone(),
+        policy_sha256: hash(&raw),
         version,
         project,
         uid: nix::unistd::Uid::current().as_raw(),
@@ -103,6 +117,7 @@ pub fn register(
         publish(&dir.join(format!("{id}.asset")), &data)?;
     }
     publish(&dir.join("policy.yaml"), &raw)?;
+    publish(&dir.join("manifest.json"), &manifest)?;
     publish(&dest, &binding)?;
     let direct: Vec<_> = policy
         .inputs
@@ -126,7 +141,11 @@ pub fn load(home: &Path, id: &str, backend: &impl ModelBackend) -> Result<Instal
         return Err(Error::Policy);
     }
     let dir = home.join("versions").join(&a.version);
-    let raw = fs::read(dir.join("policy.yaml"))?;
+    let raw = fs::read(dir.join("policy.yaml")).map_err(|_| Error::Integrity)?;
+    let installed_manifest = fs::read(dir.join("manifest.json")).map_err(|_| Error::Integrity)?;
+    if hash(&raw) != a.policy_sha256 || hash(&installed_manifest) != a.version {
+        return Err(Error::Integrity);
+    }
     let policy = parse(&raw, backend)?;
     if policy.id != id {
         return Err(Error::Policy);
@@ -136,11 +155,16 @@ pub fn load(home: &Path, id: &str, backend: &impl ModelBackend) -> Result<Instal
         if matches!(input.source, Source::Policy { .. }) {
             assets.insert(
                 input.id.clone(),
-                fs::read(dir.join(format!("{}.asset", input.id)))?,
+                fs::read(dir.join(format!("{}.asset", input.id))).map_err(|_| Error::Integrity)?,
             );
         }
     }
+    if manifest(&raw, &assets) != installed_manifest {
+        return Err(Error::Integrity);
+    }
     Ok(Installed {
+        home: home.to_owned(),
+        manifest: installed_manifest,
         policy,
         raw,
         assignment: a,

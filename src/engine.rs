@@ -98,13 +98,22 @@ pub fn execute(
 ) -> Result<(u8, Value), Error> {
     let policy = &installed.policy;
     let a = &installed.assignment;
-    let run = reserve(&policy.evidence.directory.join(&a.version), policy.max_runs)?;
+    let reservation = evidence::reserve(installed)?;
     let mut record = json!({"schema_version":1,"policy":a.id,"policy_version":a.version,
-        "run_id":run.file_name().unwrap().to_string_lossy(),"operation":operation});
-    let mut evidence = json!({"assignment":a,"policy_sha256":hash(&installed.raw),"model":policy.model,
-        "codex_version":codex::VERSION,"model_called":false});
-    registry::publish(&run.join("policy.yaml"), &installed.raw)?;
-    let (exit, mut public) = match work(&run, &mut record, &mut evidence) {
+        "run_id":reservation.id,"operation":operation});
+    let mut evidence = json!({"assignment":a,"policy_sha256":a.policy_sha256,"manifest_sha256":a.version,
+        "started_at":reservation.started,"model":policy.model,"codex_version":codex::VERSION,"model_called":false});
+    let run = reservation.path();
+    let failure = || {
+        let (exit, mut error) = Error::Evidence.response();
+        error["run_id"] = json!(reservation.id);
+        (exit, error)
+    };
+    if reservation.prepare(installed).is_err() {
+        let _ = reservation.finish(None, false);
+        return Ok(failure());
+    }
+    let (exit, mut public) = match work(run, &mut record, &mut evidence) {
         Ok(()) => (0, record.clone()),
         Err(error) => {
             let (exit, mut envelope) = error.response();
@@ -114,7 +123,18 @@ pub fn execute(
         }
     };
     evidence["result"] = record;
-    registry::publish(&run.join("record.json"), evidence.to_string().as_bytes())?;
+    evidence["finished_at"] = json!(evidence::now());
+    let bytes = evidence.to_string();
+    if registry::publish(&run.join("record.json"), bytes.as_bytes()).is_err() {
+        let _ = reservation.finish(None, false);
+        return Ok(failure());
+    }
+    if reservation
+        .finish(Some(hash(bytes.as_bytes())), exit == 0)
+        .is_err()
+    {
+        return Ok(failure());
+    }
     if policy.feedback == Feedback::VerdictOnly {
         public.as_object_mut().unwrap().retain(|key, _| {
             matches!(
