@@ -1,0 +1,52 @@
+# Judge roadmap
+
+The [v0.1 specification](spec.md) defines the release requirements. Each phase
+below has a testable milestone. The prototype covers a subset of the release.
+
+## 1. Prototype
+
+**Working on macOS.** The [example](README.md#try-it) returned a color
+failure for different circles and passed matching images using Codex CLI
+0.180.0. The isolation test verified file access with synthetic credentials.
+These smoke tests do not establish model reliability or full isolation.
+
+Build a standalone Rust CLI that evaluates one direct image against a policy
+reference. Run Codex CLI in an ephemeral sandbox with subscription authentication,
+validate structured judgements and emit JSON. Save enough evidence to inspect
+the run. Demonstrate that forbidden project reads fail and a two-image request
+succeeds with tools disabled.
+
+## 2. Validation
+
+**Skipped at owner request.** No human-labelled benchmark has been run.
+
+Run the [first experiment](spec.md#first-experiment) on 20–30 human-labelled
+pairs. Use an experiment harness for repeated A/B trials before building the
+public comparison command. Measure agreement, order bias, repeatability,
+false passes and failures, latency and subscription usage. Use the results
+to choose the model, reasoning level and release thresholds.
+
+## 3. Core engine
+
+Generalize the prototype to multiple named files, criterion-specific inputs,
+registered policies and project assignments. Complete deterministic checks,
+budget enforcement and the backend abstraction. Test the evaluator independently
+of Codex. Keep Codex CLI as the only v0.1 backend.
+
+## 4. Evidence
+
+Pin policies and asset manifests, verify evidence against separate registry
+digests and implement the owner verification command. Exercise crash recovery
+and concurrent reservations. Only verified completed runs may be compared.
+
+## 5. Advanced evaluation
+
+Add blind comparisons of saved submissions, trusted capture scripts and the
+full feedback controls. Verify that swapping presentation order preserves
+the public labels and that confidential submissions expose no model prose.
+
+## 6. Agent integration
+
+Bundle the policy-authoring and submission skills. Test offline installation,
+both scopes and safe upgrades. Document setup and run the complete workflow
+from a fresh agent session using the installed skills.

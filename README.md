@@ -1,0 +1,69 @@
+# Judge
+
+Judge evaluates a candidate image against a reference and a YAML rubric.
+This is the first prototype in the [roadmap](roadmap.md). The [spec](spec.md)
+describes the intended release.
+
+## Try it
+
+The live adapter targets Apple Silicon macOS with Rust 1.88 or later and
+Codex CLI 0.180.0 installed at
+`/opt/homebrew/Caskroom/codex/0.180.0/bin/codex`. It expects a current
+ChatGPT login in `$CODEX_HOME/auth.json` (default `~/.codex/auth.json`).
+Check with `codex login status`. Keychain-only and API-key logins are
+unsupported. Run from a terminal that allows creating a macOS sandbox.
+
+The setup example creates a fresh temporary directory with a blue circle
+reference, a red candidate and a matching blue candidate. Each evaluation
+sends the two normalized images and rubric to Codex using your subscription.
+
+```sh
+cargo build --locked
+export JUDGE_HOME="$(cargo run --locked --quiet --example setup)"
+target/debug/judge evaluate --policy example --input "candidate=$JUDGE_HOME/screenshot.png"
+target/debug/judge evaluate --policy example --input "candidate=$JUDGE_HOME/match.png"
+```
+
+Expect a color failure followed by a pass. Inspect the JSON `verdict`.
+Exit code 0 means the evaluation completed, including a failed or
+inconclusive judgement. Codes 2, 3 and 4 indicate invalid arguments,
+policy or budget errors, and operational failures respectively.
+
+## Policy and evidence
+
+Judge reads `$JUDGE_HOME/policies/<id>/policy.yaml`. The default home is
+`~/.judge`. The [example template](examples/policy.yaml) shows the supported
+fields. Setup replaces `EVIDENCE_PATH` with an absolute path. Use one relative
+policy reference and one named direct input. Each criterion must cover both.
+Policies requesting tools are rejected. Only use policies from trusted owners.
+
+The example stores records under
+`$JUDGE_HOME/evidence/<policy_version>/<run_id>/`. Each directory reserves
+one budget slot, even if execution fails. Run IDs are local to the version.
+Inspect `record.json`, the policy snapshot and any normalized PNGs there.
+Treat this directory as private. Even with verdict-only feedback, evidence
+retains model observations. The example directory is temporary and may be
+removed by the OS.
+
+Judge stages images under neutral names and starts a fresh Codex process
+with a restricted filesystem and network profile. The profile grants read
+access to the selected login file and permits ChatGPT and authentication
+hosts. The inner session runs with shell tools, web search, plugins and
+subagents disabled, without loading user configuration. Judge does not
+fall back to API billing or unsandboxed execution.
+
+This prototype assumes cooperative local users. Anyone with the same file
+access can change policies, evidence and budget reservations. The hashes
+record what was evaluated. An independent trusted registry, assignment
+management, crash recovery, capture, comparison and skill installation
+are future work.
+
+## Check the build
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+# Separate macOS sandbox test using dummy files, without a model call
+cargo test --locked sandbox_restricts_reads_and_writes -- --ignored
+```
