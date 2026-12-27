@@ -1,4 +1,4 @@
-//! Create two standalone examples in a fresh directory, without modifying an existing policy.
+//! Create standalone examples in a fresh directory, without modifying an existing policy.
 use image::{Rgb, RgbImage};
 use std::fs;
 
@@ -24,6 +24,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?;
         draw([0, 72, 225]).save(policy.join("reference.png"))?;
     }
+    let report = root.join("policies/frame-report");
+    fs::create_dir_all(&report)?;
+    fs::write(
+        report.join("policy.yaml"),
+        include_str!("frame-report.yaml").replace("EVIDENCE_PATH", &path),
+    )?;
+    fs::write(report.join("budget.json"), include_str!("budget.json"))?;
+    fs::write(root.join("profile.json"), include_str!("profile.json"))?;
+    fs::write(root.join("summary.md"), include_str!("summary.md"))?;
     RgbImage::new(32, 32).save(root.join("wrong-size.png"))?;
     draw([224, 35, 26]).save(root.join("screenshot.png"))?;
     draw([0, 72, 225]).save(root.join("match.png"))?;

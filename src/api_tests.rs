@@ -246,3 +246,33 @@ fn auth_and_rate_limit_errors_are_sanitized() {
         assert!(!public.to_string().contains("secret text"));
     }
 }
+
+#[test]
+fn text_only_requests_have_one_text_part_and_no_image_placeholders() {
+    for (backend, path) in [
+        (Backend::OpenaiApi, "/input/0/content"),
+        (Backend::AnthropicApi, "/messages/0/content"),
+        (Backend::GoogleApi, "/contents/0/parts"),
+    ] {
+        let mut policy: Policy =
+            serde_yaml::from_str(include_str!("../examples/frame-report.yaml")).unwrap();
+        policy.model.backend = backend;
+        let r = Request {
+            launcher: None,
+            policy: &policy,
+            assets: &Default::default(),
+            images: vec![],
+            prompt: include_str!("../examples/summary.md").into(),
+            schema: json!({}),
+        };
+        let call = Call::new(&r).unwrap();
+        let parts = call.body.pointer(path).unwrap().as_array().unwrap();
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0]["text"], r.prompt);
+        let response = json!({"criteria":[]});
+        assert_eq!(
+            exchange(call, 200, envelope(backend, &response)).unwrap(),
+            response
+        );
+    }
+}

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Judge image policy v1",
+  "title": "Judge file policy v1",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema_version","id","inputs","model","evidence","criteria","confidential","feedback","max_runs"],
@@ -20,14 +20,23 @@
               "type":{"const":"capture"},"command":{"type":"array","minItems":1,"items":{"type":"string"}},"timeout_seconds":{"$ref":"#/$defs/positive"}
             }}
           ]},
-          "checks":{
-            "type":"object","additionalProperties":false,"required":["formats","max_bytes","width","height","alpha"],
-            "properties":{
-              "formats":{"type":"array","minItems":1,"items":{"enum":["png","jpeg"]}},
-              "max_bytes":{"$ref":"#/$defs/positive"},"width":{"$ref":"#/$defs/positive"},"height":{"$ref":"#/$defs/positive"},
-              "alpha":{"enum":["any","opaque"]}
+          "checks":{"oneOf":[
+            {
+              "type":"object","additionalProperties":false,"required":["formats","max_bytes","width","height","alpha"],
+              "properties":{
+                "formats":{"type":"array","minItems":1,"items":{"enum":["png","jpeg"]}},
+                "max_bytes":{"$ref":"#/$defs/positive"},"width":{"$ref":"#/$defs/positive"},"height":{"$ref":"#/$defs/positive"},
+                "alpha":{"enum":["any","opaque"]}
+              }
+            },
+            {
+              "type":"object","additionalProperties":false,"required":["formats","max_bytes"],
+              "properties":{
+                "formats":{"enum":[["text"],["json"]]},
+                "max_bytes":{"$ref":"#/$defs/positive"}
+              }
             }
-          }
+          ]}
         }
       }
     },

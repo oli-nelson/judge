@@ -188,8 +188,21 @@ fn checked(path: &Path, expected: &str, component: &str) -> Result<Vec<u8>, Stri
     Ok(data)
 }
 
+// Keep legacy PNG locations. Documents live separately so that input IDs
+// such as "record" and "manifest" cannot overwrite evidence metadata.
+pub fn input_path(dir: &Path, id: &str, extension: &str) -> Option<PathBuf> {
+    if !crate::policy::valid_id(id) {
+        return None;
+    }
+    match extension {
+        "png" => Some(dir.join(format!("{id}.png"))),
+        "txt" | "json" => Some(dir.join("inputs").join(format!("{id}.{extension}"))),
+        _ => None,
+    }
+}
+
 pub struct Saved {
-    pub images: BTreeMap<String, Vec<u8>>,
+    pub files: BTreeMap<String, Vec<u8>>,
     pub record: Value,
     pub digest: String,
 }
@@ -209,7 +222,7 @@ pub fn selection(installed: &Installed, id: &str) -> Result<Saved, Error> {
             .policy
             .inputs
             .iter()
-            .all(|i| saved.images.contains_key(&i.id))
+            .all(|i| saved.files.contains_key(&i.id))
     {
         return Err(Error::Args);
     }
@@ -217,7 +230,7 @@ pub fn selection(installed: &Installed, id: &str) -> Result<Saved, Error> {
 }
 
 fn inspect(entry: &Entry) -> Result<Saved, String> {
-    let mut images = BTreeMap::new();
+    let mut files = BTreeMap::new();
     let dir = &entry.path;
     let digest = entry.digest.as_deref().ok_or("state")?;
     let data = checked(&dir.join("record.json"), digest, "record")?;
@@ -235,15 +248,17 @@ fn inspect(entry: &Entry) -> Result<Saved, String> {
     if let Some(inputs) = record["inputs"].as_object() {
         for (id, meta) in inputs {
             if let Some(digest) = meta["normalized_sha256"].as_str() {
-                images.insert(
-                    id.clone(),
-                    checked(&dir.join(format!("{id}.png")), digest, id)?,
-                );
+                let extension = match meta.get("extension") {
+                    None => "png",
+                    Some(value) => value.as_str().ok_or(id)?,
+                };
+                let path = input_path(dir, id, extension).ok_or(id)?;
+                files.insert(id.clone(), checked(&path, digest, id)?);
             }
         }
     }
     Ok(Saved {
-        images,
+        files,
         record,
         digest: digest.to_owned(),
     })

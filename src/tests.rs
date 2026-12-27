@@ -210,7 +210,7 @@ fn image_checks_use_bytes_and_normalize_to_png() {
     );
     let snap = inputs::snapshot(&path, &candidate.checks).unwrap();
     assert_eq!(
-        image::guess_format(&snap.png).unwrap(),
+        image::guess_format(&snap.bytes).unwrap(),
         image::ImageFormat::Png
     );
     image::RgbaImage::new(512, 384).save(&path).unwrap();
@@ -218,7 +218,10 @@ fn image_checks_use_bytes_and_normalize_to_png() {
         inputs::snapshot(&path, &candidate.checks).err(),
         Some("alpha")
     );
-    candidate.checks.max_bytes = 16;
+    let policy::Checks::Image { max_bytes, .. } = &mut candidate.checks else {
+        unreachable!()
+    };
+    *max_bytes = 16;
     assert_eq!(
         inputs::snapshot(&path, &candidate.checks).err(),
         Some("max_bytes")
@@ -717,3 +720,6 @@ fn changing_an_installed_cli_invalidates_the_policy_snapshot() {
         Err(Error::Integrity)
     ));
 }
+
+#[path = "document_tests.rs"]
+mod documents;

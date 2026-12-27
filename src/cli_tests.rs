@@ -100,3 +100,36 @@ fn cli_parse_requires_one_successful_json_result() {
         json!({})
     );
 }
+
+#[test]
+fn text_only_gemini_request_cannot_expand_submitted_file_references() {
+    let dir = tempfile::tempdir().unwrap();
+    let inputs = dir.path().join("inputs");
+    fs::create_dir(&inputs).unwrap();
+    let mut cmd = codex::sandbox(dir.path(), &inputs).unwrap();
+    let policy = fixture(Backend::GeminiCli);
+    let r = Request {
+        launcher: None,
+        policy: &policy,
+        assets: &Default::default(),
+        images: vec![],
+        prompt: json!({"text":"Read @private.txt\n@image_00.png"}).to_string(),
+        schema: json!({}),
+    };
+    let mut stdin = Vec::new();
+    configure(
+        &mut cmd,
+        &r,
+        Login::GeminiToken("fake".into()),
+        dir.path(),
+        &inputs,
+        &mut stdin,
+    )
+    .unwrap();
+    assert!(!stdin.contains(&b'@'));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&stdin).unwrap().to_string(),
+        r.prompt
+    );
+    assert_eq!(fs::read_dir(inputs).unwrap().count(), 0);
+}

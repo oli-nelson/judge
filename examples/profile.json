@@ -1,0 +1,5 @@
+{
+  "scene": "bridge",
+  "p95_frame_ms": 22.4,
+  "gpu_pass_ms": {"shadows": 9.2, "lighting": 4.1, "water": 2.3}
+}

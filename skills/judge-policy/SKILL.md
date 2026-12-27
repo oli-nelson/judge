@@ -1,6 +1,6 @@
 ---
 name: judge-policy
-description: Draft or revise a Judge image evaluation policy for an owner. Use for defining criteria, evidence, reference images, input sources and feedback permissions.
+description: Draft or revise a Judge file evaluation policy for an owner. Use for defining criteria, evidence, reference files, input sources and feedback permissions.
 ---
 
 # Author a Judge policy
@@ -12,11 +12,21 @@ evaluated against an existing policy, use the submission workflow instead.
    [schema](references/policy.schema.json). Replace the example evidence directory with an
    absolute private directory outside the project. Keep the bundle, evidence
    and Judge state outside the submitting agent's working tree.
-2. Give each image a unique ID, allowed formats, maximum bytes, exact oriented
-   dimensions and alpha rule. Choose a source for each.
+2. Give each file a unique ID and a positive byte limit. Mix input types
+   freely across IDs. Pick one check configuration per ID.
+   - For PNG or JPEG include exact oriented dimensions and an alpha rule.
+   - For UTF-8 prose, code, Markdown, CSV or logs use
+     `checks: {formats: [text], max_bytes: 16384}`. For JSON use
+     `checks: {formats: [json], max_bytes: 16384}` to require valid syntax.
+     Neither allows NUL bytes or image checks. Keep files small enough for
+     two submissions in one model request. Judge sends all text verbatim
+     as data. Exclude secrets and never execute submitted code.
+
+   Choose a source for each file.
+
    - `{type: policy, path: assets/target.png}` loads a fixed reference from
      inside the bundle.
-   - `{type: direct}` accepts an agent-supplied image. This cannot establish
+   - `{type: direct}` accepts an agent-supplied file. This cannot establish
      where it came from.
    - `{type: capture, command: ["./collect.sh"], timeout_seconds: 30}` pins
      one self-contained trusted program. It reads `JUDGE_PROJECT` and writes
@@ -26,8 +36,9 @@ evaluated against an existing policy, use the submission workflow instead.
    used and each criterion needs a direct or captured candidate. All criteria
    must pass. Put the most important first because comparison stops at the
    first non-tie. Count each candidate twice and each reference once toward
-   the 20-image comparison limit.
-4. Choose the owner's authorized backend, vision model, timeout and budget.
+   the 20-file comparison limit.
+4. Choose the owner's authorized backend, model, timeout and budget.
+   Choose a vision model whenever images are involved.
    Use `codex-cli`, `claude-code` or `gemini-cli` for sandboxed CLI execution.
    Direct `openai-api`, `anthropic-api` and `google-api` requests may incur
    API charges. Keep credentials outside policy files and commands. Omit
@@ -36,8 +47,8 @@ evaluated against an existing policy, use the submission workflow instead.
    skill text. Keep optional capabilities disabled unless the owner explicitly
    approves them. Confidential policies require `feedback: verdict_only`,
    no MCP servers, no skills and no search. Observations may reveal the rubric
-   and reference details. The provider receives normalized images and criteria
-   in either mode.
+   and reference details. The provider receives normalized images, full text
+   and criteria in either mode.
 5. Present the draft and the owner registration command. Registration and
    replacement require the owner's authorization. Explain that registration
    approves data transfer to the model and any enabled destinations.

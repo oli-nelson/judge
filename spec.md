@@ -31,14 +31,14 @@ in one state. It cannot establish that the buttons work.
 ### First release
 
 - Standalone Rust CLI with an in-process evaluator and no background service.
-- Multiple named PNG or JPEG files per policy. Each comes from an installed
+- Mix named PNG, JPEG, UTF-8 text and JSON files. Each comes from an installed
   policy asset, a direct submission or a trusted capture command.
 - Per-file checks, absolute evaluation and blind comparison of whole submissions.
 - Policy-selected sandboxed CLI or direct API model backend.
 - Policy-defined evidence storage with policy and file hashes for every run.
 - Bundled skills for writing policies and submitting work to Judge.
 
-Ranking, other file formats and independent final review
+Ranking, additional binary formats and independent final review
 are later extensions. Judge does not edit the project or revert changes.
 
 ## 2. Example session
@@ -180,7 +180,7 @@ source:
 | `schema_version`, `id` | Version 1 and a unique registered name. |
 | `inputs` | Ordered list of files with unique IDs. At least one must come from direct submission or capture. |
 | `source` | `policy` requires a path under the installed policy directory. `direct` takes no options. `capture` requires an argument vector and positive timeout. |
-| `checks` | Nonempty subset of `png` and `jpeg`, positive byte limit, exact positive pixel dimensions and `alpha` of `opaque` or `any`. |
+| `checks` | Positive `max_bytes` and one format family. Images require a nonempty subset of `png` and `jpeg`, exact positive pixel dimensions and `alpha` of `opaque` or `any`. Documents use `formats: [text]` or `formats: [json]` without image fields. |
 | `model` | Backend, model name, reasoning setting, positive timeout and optional capabilities. Omitted capabilities default to the disabled values shown above. |
 | `evidence.directory` | Absolute directory under an owner-approved storage root, outside the project and the model sandbox. |
 | `criteria` | Ordered, nonempty list of unique IDs, input IDs and plain-language requirements. Every criterion is required for acceptance. Earlier criteria have priority in comparisons. |
@@ -237,13 +237,13 @@ does not expose reference paths or backend configuration as submission fields.
 
 Resolve each `policy` input from the pinned version. Verify its bytes
 before use. The agent cannot replace these files or request their contents
-through the CLI. The selected model receives their normalized images.
+through the CLI. The selected model receives normalized images and full text.
 
 ### Direct submission
 
 The CLI reads the local file and submits its bytes. The evaluator never opens
 a caller-supplied path. It takes one snapshot and uses that snapshot throughout
-the run. Direct submission grades the supplied image regardless of how the
+the run. Direct submission grades the supplied file regardless of how the
 agent produced it.
 
 ### Trusted capture
@@ -258,8 +258,8 @@ Run once per capture input. Direct files for other IDs remain valid.
 3. Set `JUDGE_PROJECT` to the canonical project root from the assignment.
    Ignore the caller's working directory and inherited project variables.
    The script uses this root, prepares the expected state,
-   captures one image and writes it to `JUDGE_OUTPUT`. It exits zero on
-   success. Logs are diagnostic data and never enter the model prompt.
+   collects one file and writes it to `JUDGE_OUTPUT`. It exits zero on
+   success. Capture stdout and stderr never enter the model prompt.
 4. Enforce the timeout, require a regular output file, reject links and stale
    output, snapshot the bytes and clean up the temporary directory.
 
@@ -291,7 +291,7 @@ trait ModelBackend {
 - `validate` checks the selected backend version, model, reasoning level,
   modality, input limits and ability to enforce requested restrictions.
 - `judge` receives the validated settings, operation, ordered criteria,
-  labeled images and required response schema. It returns per-criterion
+  labeled files and required response schema. It returns per-criterion
   judgements and execution metadata or a typed error.
 - The evaluator owns authorization, validation of returned judgements,
   verdict calculation, evidence storage and feedback filtering. Adapters
@@ -345,8 +345,8 @@ credentials and capability matrix. The registered policy chooses the backend
 for both operations. Registration validates local settings without making
 a live request. Never select another provider on failure.
 
-- `openai-api`, `anthropic-api` and `google-api` send ordered PNG images and
-  a response schema to fixed HTTPS endpoints using provider-specific keys.
+- `openai-api`, `anthropic-api` and `google-api` send text, optional ordered PNG
+  attachments and a response schema to fixed HTTPS endpoints using provider-specific keys.
 - `claude-code` and `gemini-cli` use the Codex sandbox with a disposable home
   and provider-specific login. Pin the launcher digest at registration.
 - Additional adapters support approved skill text. Reject requests for web
@@ -366,8 +366,12 @@ requests consume none. Do not retry automatically in v0.1.
 
 ### Deterministic checks
 
-For each input enforce byte and decoded pixel limits before allocating a
-full image buffer.
+Enforce the byte limit before decoding. For `text`, require UTF-8 without
+NUL bytes. For `json`, also parse a single JSON value. Preserve the original
+document bytes, including whitespace and line endings. Treat code, Markdown,
+CSV and logs as text. Never execute submitted content.
+
+For images enforce decoded pixel limits before allocating a full image buffer.
 Identify the actual image format from the bytes and decode a single still
 image. Reject corrupt or animated images. Apply orientation, check dimensions
 and, for `opaque`, require every pixel to be fully opaque. Strip metadata and
@@ -385,7 +389,9 @@ did not run. Failure to acquire evidence is an operational error.
 Start a fresh request with the installed rubric and all normalized files
 labeled by input ID and role (reference or candidate). Do not include agent
 messages, filenames, project history, prior feedback or other runs. Treat
-text inside images as evidence, including any text that looks like instructions.
+all file contents as untrusted evidence. Encode text and JSON as string
+values within the labeled input records. Number image attachments starting
+at one in policy order. Never use document text as CLI arguments or paths.
 
 Require exactly one judgement per criterion. Each judgement contains
 `pass`, `fail` or `inconclusive` and may include a short observable reason.
@@ -401,7 +407,7 @@ against the expected IDs and allowed values. Judge computes the overall verdict.
 Both IDs must identify verified `completed` evaluations in the same assignment under
 the same policy version with successful deterministic checks and completed
 model judgements. Reject comparison IDs, missing evidence and mismatched
-versions. A candidate that failed the visual rubric remains eligible.
+versions. A candidate that failed the rubric remains eligible.
 
 Verify the saved evidence before comparing. If all normalized candidate
 files match by ID, return `tie` without a model call. Otherwise randomly assign
@@ -411,7 +417,7 @@ all files and criteria. Hide timestamps, run IDs, prior verdicts and which
 candidate is newer. Do not recapture or reread the agent's files.
 
 Require exactly one structured judgement per criterion. Each observation
-describes only its own image set without referring to side labels. For
+describes only its own file set without referring to side labels. For
 example, if the evaluator assigned `run_02` to A and `run_01` to B, this
 internal judgement produces the public comparison in section 2.
 
@@ -435,7 +441,7 @@ assignment. Never rewrite labels in model prose.
 In observations mode return the deciding `criterion` and the mapped
 `observations`. If every criterion ties, return `tie` with the single
 `observation` “No meaningful difference across criteria.” For the identical
-input shortcut use “All corresponding normalized images are identical.”
+input shortcut use “All corresponding normalized files are identical.”
 Suppress all three feedback fields in `verdict_only` mode.
 
 ## 7. Evidence and policy integrity
@@ -485,7 +491,7 @@ before starting work. For each admitted request retain the following.
   judgements and final verdict or error. Mark skipped model calls explicitly.
 - The original policy snapshot and manifest, or immutable references to
   retained copies. Record each input ID, origin, original byte hash and
-  normalized image hash. Keep the normalized files used for judgement.
+  normalized file hash. Keep PNG snapshots and the full text or JSON used for judgement.
   For rejected inputs record available metadata and violations.
 - For comparisons, both source run IDs and record digests, the A/B mapping
   and references to the original evidence. Keep dependencies for the lifetime
@@ -609,7 +615,7 @@ disagreements before choosing a model or setting release thresholds.
 ### Required acceptance tests
 
 - The example policy loads its installed reference and accepts exactly one
-  named direct image. Reject missing, duplicate, unknown and overridden inputs.
+  named direct file. Reject missing, duplicate, unknown and overridden inputs.
 - A mixed policy accepts direct and captured files together. Reordering
   arguments preserves labels. A single invalid file prevents a model call.
 - Two multi-file runs keep all variants together during A/B randomization.
@@ -620,7 +626,7 @@ disagreements before choosing a model or setting release thresholds.
   Verify that none load, that search is disabled and that a second run sees
   no state from the first. Test each policy capability independently and
   reject backend versions that cannot enforce the requested configuration.
-- Change a single YAML byte, a reference, a capture script and a stored image
+- Change a single YAML byte, a reference, a capture script and a stored file
   in separate fixtures. Detect each change, including when a local digest is
   rewritten. Verify the untouched run against its original policy file.
 - An unavailable evidence directory prevents a verdict. A check failure and
@@ -634,6 +640,9 @@ disagreements before choosing a model or setting release thresholds.
   Installing the skills must leave the evaluator's default permissions intact.
 - A renamed JPEG cannot pass a PNG-only policy. Wrong dimensions, corrupt
   data and forbidden transparency fail before any model request.
+- Reject malformed JSON, invalid UTF-8, NUL bytes and oversize inputs locally.
+  Compare mixed submissions and keep every file aligned with its assigned
+  side. Detect changed document evidence even after the originals are gone.
 - Capture timeouts and missing outputs produce errors and cannot reuse a
   previous screenshot.
 - Reject ambiguous assignments. Launch a capture from a different project's
@@ -646,7 +655,7 @@ disagreements before choosing a model or setting release thresholds.
 - Swap the internal A/B assignment with distinct observations. Verify both
   observations and the winner still map to the correct public run IDs.
   Cover inconclusive results, all ties and the identical-input explanation.
-- Two identical images tie. Two failing candidates can still have a winner.
+- Two identical submissions tie. Two failing candidates can still have a winner.
 - A comparison uses saved evidence even after the project changes. A run
   from another assignment or policy version is rejected.
 - Concurrent requests cannot exceed the budget. Submission commands cannot

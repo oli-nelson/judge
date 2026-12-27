@@ -5,6 +5,9 @@ moves them into a dated section and starts a fresh section for the next release.
 
 ## [Unreleased]
 
+- Evaluate and compare UTF-8 text, JSON and images in the same policy.
+  Add a profiler report walkthrough and update both bundled skills.
+  Re-register trusted policies with `--replace` after upgrading.
 - Select Claude Code, Gemini CLI, or the OpenAI, Anthropic or Google API
   per policy for evaluations and comparisons. These adapters are experimental.
   [Review the upgrade steps](doc/PROVIDERS.md) before replacing existing assignments.

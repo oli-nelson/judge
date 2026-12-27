@@ -52,13 +52,68 @@ pub enum Source {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Checks {
-    pub formats: Vec<String>,
-    pub max_bytes: u64,
-    pub width: u32,
-    pub height: u32,
-    pub alpha: Alpha,
+#[serde(untagged, deny_unknown_fields)]
+pub enum Checks {
+    Image {
+        formats: Vec<ImageFormat>,
+        max_bytes: u64,
+        width: u32,
+        height: u32,
+        alpha: Alpha,
+    },
+    Document {
+        formats: [DocumentFormat; 1],
+        max_bytes: u64,
+    },
+}
+
+#[derive(Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageFormat {
+    Png,
+    Jpeg,
+}
+
+#[derive(Deserialize, Serialize, PartialEq, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+pub enum DocumentFormat {
+    Text,
+    Json,
+}
+
+impl Checks {
+    pub fn max_bytes(&self) -> u64 {
+        match self {
+            Self::Image { max_bytes, .. } | Self::Document { max_bytes, .. } => *max_bytes,
+        }
+    }
+
+    fn valid(&self) -> bool {
+        self.max_bytes() > 0
+            && match self {
+                Self::Image {
+                    formats,
+                    width,
+                    height,
+                    ..
+                } => !formats.is_empty() && *width > 0 && *height > 0,
+                Self::Document { .. } => true,
+            }
+    }
+
+    pub fn extension(&self) -> &'static str {
+        match self {
+            Self::Image { .. } => "png",
+            Self::Document {
+                formats: [DocumentFormat::Text],
+                ..
+            } => "txt",
+            Self::Document {
+                formats: [DocumentFormat::Json],
+                ..
+            } => "json",
+        }
+    }
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -175,7 +230,7 @@ impl Policy {
             return Err(Error::Policy);
         }
         // Each candidate appears twice when comparing two evaluations.
-        let image_count: usize = self
+        let file_count: usize = self
             .inputs
             .iter()
             .map(|i| {
@@ -186,7 +241,7 @@ impl Policy {
                 }
             })
             .sum();
-        if image_count > 20 {
+        if file_count > 20 {
             return Err(Error::Unsupported);
         }
         let mut ids = HashSet::new();
@@ -201,17 +256,9 @@ impl Policy {
             {
                 return Err(Error::Policy);
             }
-            let c = &input.checks;
             if !valid_id(&input.id)
                 || !ids.insert(&input.id)
-                || c.width == 0
-                || c.height == 0
-                || c.max_bytes == 0
-                || c.formats.is_empty()
-                || !c
-                    .formats
-                    .iter()
-                    .all(|f| matches!(f.as_str(), "png" | "jpeg"))
+                || !input.checks.valid()
                 || !self.criteria.iter().any(|r| r.inputs.contains(&input.id))
             {
                 return Err(Error::Policy);

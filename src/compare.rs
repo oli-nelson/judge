@@ -1,5 +1,5 @@
 use crate::{
-    Error, ModelBackend, Policy, Request, Source, engine,
+    Error, ModelBackend, Policy, Request, engine,
     evidence::{self, Saved},
     registry,
 };
@@ -30,22 +30,12 @@ struct Observations {
     b: String,
 }
 
-fn request<'a>(installed: &'a registry::Installed, a: &'a Saved, b: &'a Saved) -> Request<'a> {
+fn request<'a>(
+    installed: &'a registry::Installed,
+    a: &'a Saved,
+    b: &'a Saved,
+) -> Result<Request<'a>, Error> {
     let policy = &installed.policy;
-    let mut labels = Vec::new();
-    let mut images = Vec::new();
-    for input in &policy.inputs {
-        let id = &input.id;
-        if matches!(input.source, Source::Policy { .. }) {
-            labels.push(json!({"reference":id}));
-            images.push(a.images[id].as_slice());
-        } else {
-            for (label, src) in [("A", a), ("B", b)] {
-                labels.push(json!({"candidate":id,"side":label}));
-                images.push(src.images[id].as_slice());
-            }
-        }
-    }
     let ids: Vec<_> = policy.criteria.iter().map(|c| &c.id).collect();
     let schema = json!({
         "type":"object","additionalProperties":false,"required":["criteria"],
@@ -57,19 +47,13 @@ fn request<'a>(installed: &'a registry::Installed, a: &'a Saved, b: &'a Saved) -
                     "properties":{"A":{"type":"string"},"B":{"type":"string"}}}}
         }}}
     });
-    let data = json!({"images":labels,"criteria":policy.criteria});
-    let prompt = format!(
-        "{} Compare A and B on each requirement, using both variants of each listed candidate ID. Pick the closer side, tie for no meaningful difference, or inconclusive. Describe each side separately without side labels in the prose. {data}",
-        engine::INSTRUCTIONS
-    );
-    Request {
-        launcher: installed.launcher.as_ref(),
-        policy,
-        assets: &installed.assets,
-        images,
+    engine::request(
+        installed,
+        &a.files,
+        Some(&b.files),
+        "Compare A and B on each requirement, using both variants of each listed candidate ID. Pick the closer side, tie for no meaningful difference, or inconclusive. Describe each side separately without side labels in the prose.",
         schema,
-        prompt,
-    }
+    )
 }
 
 fn decide(policy: &Policy, raw: Value, swap: bool, result: &mut Value) -> Result<(), Error> {
@@ -129,9 +113,9 @@ pub fn compare(
         result["left"] = json!(left);
         result["right"] = json!(right);
         record["sources"] = json!({(left):l.digest,(right):r.digest});
-        if l.images == r.images {
+        if l.files == r.files {
             result["verdict"] = json!("tie");
-            result["observation"] = json!("All corresponding normalized images are identical.");
+            result["observation"] = json!("All corresponding normalized files are identical.");
             return Ok(());
         }
         let mut coin = [0];
@@ -141,7 +125,7 @@ pub fn compare(
         record["order"] =
             json!({"A":a.record["result"]["run_id"],"B":b.record["result"]["run_id"]});
         record["model_called"] = json!(true);
-        let raw = backend.judge(request(&installed, a, b))?;
+        let raw = backend.judge(request(&installed, a, b)?)?;
         decide(&installed.policy, raw.clone(), swap, result)?;
         record["judgements"] = raw;
         Ok(())

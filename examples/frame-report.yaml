@@ -1,0 +1,35 @@
+schema_version: 1
+id: frame-report
+inputs:
+  - id: budget
+    source: {type: policy, path: budget.json}
+    checks: {formats: [json], max_bytes: 4096}
+  - id: profile
+    source: {type: direct}
+    checks: {formats: [json], max_bytes: 32768}
+  - id: summary
+    source: {type: direct}
+    checks: {formats: [text], max_bytes: 8192}
+model:
+  backend: codex-cli
+  name: gpt-6.2-sol
+  reasoning: low
+  timeout_seconds: 90
+evidence:
+  directory: EVIDENCE_PATH
+criteria:
+  - id: accuracy
+    inputs: [budget, profile, summary]
+    requirement: >-
+      The summary must name the profiled scene, report its p95 frame time
+      in milliseconds and correctly state whether it exceeds the budget
+      for that scene. Fail if any of these facts are missing or wrong.
+  - id: diagnosis
+    inputs: [profile, summary]
+    requirement: >-
+      The summary must identify the most expensive GPU pass by name and
+      suggest one relevant investigation. Fail if it presents a suspected
+      cause as a measured fact.
+confidential: false
+feedback: observations
+max_runs: 20

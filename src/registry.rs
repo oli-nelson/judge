@@ -79,6 +79,7 @@ fn manifest(
         .collect();
     let mut value = json!({"schema_version":1,"policy_sha256":hash(raw),"assets":files,
         "instructions_sha256":hash(include_bytes!("engine.rs")),
+        "normalization_sha256":hash(include_bytes!("inputs.rs")),
         "comparison_sha256":hash(include_bytes!("compare.rs")),"adapter_sha256":crate::providers::adapter_hash(kind)});
     let launcher = if matches!(
         kind,
@@ -135,10 +136,14 @@ pub fn register(
             if path.is_absolute() || !resolved.starts_with(base) || !resolved.is_file() {
                 return Err(Error::Policy);
             }
-            let data = fs::read(resolved)?;
-            if matches!(input.source, Source::Policy { .. }) {
+            let data = if matches!(input.source, Source::Policy { .. }) {
+                let data = inputs::read_bounded(&resolved, input.checks.max_bytes())
+                    .map_err(|_| Error::Policy)?;
                 inputs::normalize(&data, &input.checks).map_err(|_| Error::Policy)?;
-            }
+                data
+            } else {
+                fs::read(resolved)?
+            };
             assets.insert(input.id.clone(), data);
         }
     }

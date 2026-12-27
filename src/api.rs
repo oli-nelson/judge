@@ -1,4 +1,4 @@
-//! Single-turn image requests. Endpoints and credential names are owned by
+//! Single-turn text and image requests. Endpoints and credential names are owned by
 //! Judge, never selected by a submitted file or supplied as a policy URL.
 use crate::{Error, Request, policy::Backend};
 use base64::{Engine as _, engine::general_purpose::STANDARD};

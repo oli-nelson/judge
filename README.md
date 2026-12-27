@@ -2,8 +2,9 @@
 
 # Judge
 
-Judge is a Rust CLI that checks images against a YAML policy. Give an agent a
-policy ID and the names of the files to submit. Judge checks the files locally,
+Judge is a Rust CLI that checks **images, text and JSON files** against a YAML
+policy. Combine screenshots, source code, logs or reports in one submission.
+Give an agent the policy ID and input names. Judge checks the files locally,
 asks the selected model to apply the rubric and saves the verdict and evidence.
 
 Use **Codex CLI, Claude Code or Gemini CLI**, or call the **OpenAI, Anthropic
@@ -68,13 +69,17 @@ Judge needs a file-backed login in `$CODEX_HOME/auth.json` (default
 The terminal must allow Codex to create its sandbox. Check the
 [platform requirements](doc/RELEASES.md#native-checks) before using real data.
 
+**Upgrading an existing installation?** The evaluator fingerprint has changed.
+Review trusted policies and [register them again with `--replace`](doc/POLICIES.md#update-the-assignment).
+Existing evidence remains verifiable.
+
 ## Try it
 
 These examples default to Codex CLI. To use a different backend, [change the
 model block](doc/PROVIDERS.md#change-an-example) after setup and before registration.
 Run from a source checkout with `judge` installed. The setup
-program makes two policy bundles, a blue circle, a red circle and an undersized
-image in a new temporary directory. It prints the directory path. Set
+program creates three policy bundles, sample images and a performance
+report in a new temporary directory. It prints the directory path. Set
 `JUDGE_HOME` to that path in a **fresh terminal** to keep the demo separate
 from your usual assignments. Close the terminal to return to your usual setup.
 
@@ -156,6 +161,27 @@ judge evidence verify --run BLUE_RUN_ID --policy-file "$JUDGE_HOME/policies/exam
 Verification works offline. Check for `"verified": true` and an empty
 `mismatches` list. The [policy guide](doc/POLICIES.md) explains how to adapt
 these examples to your project, update a policy and interpret failures.
+
+### 4. Check a performance report against profiler data
+
+The [frame report policy](examples/frame-report.yaml) pins a [frame-time
+budget](examples/budget.json) for the bridge scene. An agent submits the
+[profiler output](examples/profile.json) and a [Markdown summary](examples/summary.md).
+Use the same demo directory from setup.
+
+```sh
+judge policy register --file "$JUDGE_HOME/policies/frame-report/policy.yaml" --project "$PWD"
+judge evaluate --policy frame-report --input "profile=$JUDGE_HOME/profile.json" --input "summary=$JUDGE_HOME/summary.md"
+```
+
+The example summary correctly reports 22.4 ms against a 16.67 ms budget.
+It should pass because the policy grades the report's accuracy and diagnosis.
+Try changing the summary to claim the scene met its budget. Malformed JSON
+fails locally before the model sees the report.
+
+Use [text and JSON checks](doc/POLICIES.md#text-and-json-files) for other
+files or to combine a screenshot with a report. The provider receives the
+full contents of every accepted input. Remove secrets before submitting.
 
 ## Install the agent skills
 

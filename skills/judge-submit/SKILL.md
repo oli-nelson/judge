@@ -1,6 +1,6 @@
 ---
 name: judge-submit
-description: Submit your own images or captured work to a registered Judge policy, read a verdict, or compare two saved revisions. Use for evaluation and iteration with Judge.
+description: Submit your own files or captured work to a registered Judge policy, read a verdict, or compare two saved revisions. Use for evaluation and iteration with Judge.
 ---
 
 # Submit work to Judge
@@ -9,12 +9,16 @@ Use the assigned policy ID and public input contract. If either is missing,
 ask the owner. Never inspect private references, change policy settings or
 reset a run budget to improve the outcome.
 
-Supply each direct image once using its assigned name. Omit references and
-capture inputs. For capture-only policies omit all input flags.
+Supply each direct file once using its assigned name. Omit references and
+capture inputs. For capture-only policies omit all input flags. Check byte
+limits and formats first. Text and JSON must be UTF-8 without NUL bytes.
+The provider receives the complete content, including code comments and logs.
+Keep secrets out of submissions.
 
 ```sh
 judge evaluate --policy example --input candidate=./screenshot.png
 judge evaluate --policy themes --input light=./day.png --input dark=./night.png
+judge evaluate --policy frame-report --input profile=./profile.json --input summary=./summary.md
 judge evaluate --policy captured-settings
 ```
 

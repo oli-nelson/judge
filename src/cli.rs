@@ -263,7 +263,9 @@ fn configure(
                 ]);
             // Gemini expands @paths before sending the prompt. Only generate
             // references to neutral, zero-padded PNGs in the disposable cwd.
-            writeln!(stdin, "Images in label order:")?;
+            if !r.images.is_empty() {
+                writeln!(stdin, "Images in label order:")?;
+            }
             for (i, png) in r.images.iter().enumerate() {
                 let name = format!("image_{i:02}.png");
                 fs::write(inputs.join(&name), png)?;

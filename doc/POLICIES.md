@@ -113,6 +113,54 @@ different projects active. The version covers the YAML bytes, assets and
 evaluation code. After updating Judge, re-register trusted policies if their
 installed manifests no longer match. Compare runs before replacing an assignment.
 
+## Text and JSON files
+
+Choose checks per input. The file extension does not determine the format.
+
+| Checks | Local validation |
+| --- | --- |
+| `{formats: [text], max_bytes: 16384}` | UTF-8 without NUL bytes. Use for code, diffs, Markdown, CSV, YAML or logs. |
+| `{formats: [json], max_bytes: 32768}` | Same text checks, plus parsing as one JSON value. |
+
+Use one of these formats per document and omit `width`, `height` and `alpha`.
+The byte limit applies before parsing. Judge preserves whitespace, key order
+and line endings. Plain text accepts empty files and does not check language
+syntax. Specify required content and JSON fields in the rubric. Judge never
+runs submitted code. Convert binary documents such as PDFs to text or page
+images before submission.
+
+The [performance report example](../examples/frame-report.yaml) uses a pinned
+JSON reference and two direct files. To review a screenshot alongside the
+report, add the following item to its `inputs` list.
+
+```yaml
+  - id: frame
+    source: {type: direct}
+    checks: {formats: [png], max_bytes: 16777216, width: 1920, height: 1080, alpha: opaque}
+```
+
+Append a requirement to `criteria` that uses the new input.
+
+```yaml
+  - id: scene
+    inputs: [frame, summary]
+    requirement: The frame must show the bridge scene named in the report, with the stone arch and river visible.
+```
+
+Register the edited bundle and submit all three files together.
+
+```sh
+judge evaluate --policy frame-report --input profile=./profile.json --input summary=./summary.md --input frame=./bridge.png
+```
+
+All sources support these checks. Judge rejects invalid references during
+registration. Invalid direct or captured documents fail locally with a
+`max_bytes`, `utf8` or `json` violation. A comparison sends the reference
+once and both candidate sets. Choose byte limits small enough for the
+model's context window. Judge sends complete files without truncation.
+Keep secrets out of logs, code, configuration and reports. The provider
+receives their contents even with `verdict_only`.
+
 ## Field guide
 
 | Field | How Judge uses it |
@@ -120,10 +168,10 @@ installed manifests no longer match. Compare runs before replacing an assignment
 | `schema_version`, `id` | Use version 1. IDs contain 1–80 ASCII letters, digits, underscores or hyphens. Keep input and criterion IDs unique within their lists. |
 | `source.type: policy` | Resolve a file inside the policy directory and pin its contents at registration. |
 | `source.type: direct` | Require a named file on the evaluation command line. |
-| `source.type: capture` | Run an owner-approved program to collect the image. See below. |
-| `checks` | List `png` and/or `jpeg`. Set positive byte and dimension limits. Width and height must match exactly after orientation. Choose `opaque` or `any` for alpha. Animated PNGs are rejected. |
-| `criteria` | Give each rule a requirement and a list of input IDs including at least one direct or captured image. Use every input. All images share one model context. |
-| `model` | Select a [provider](PROVIDERS.md), an available vision model, a positive timeout in seconds and optional reasoning effort. The expanded comparison may contain up to 20 images, counting each candidate twice. |
+| `source.type: capture` | Run an owner-approved program to collect the file. See below. |
+| `checks` | Set a positive byte limit. Use [document checks](#text-and-json-files) or list `png` and/or `jpeg` with positive dimensions. Width and height must match exactly after orientation. Choose `opaque` or `any` for alpha. Animated PNGs are rejected. |
+| `criteria` | Give each rule a requirement and a list of input IDs including at least one direct or captured file. Use every input. All files share one model context. |
+| `model` | Select a [provider](PROVIDERS.md), a suitable model (vision for images), a positive timeout in seconds and optional reasoning effort. The expanded comparison may contain up to 20 files, counting each candidate twice. |
 | `feedback`, `confidential` | Use `observations` for detailed feedback or `verdict_only` to suppress it. Confidential policies require `verdict_only` and disallow optional tools. |
 | `max_runs` | Positive budget per assignment and version. Local check failures, comparisons, backend failures and interrupted runs consume slots once reserved. |
 | `evidence.directory` | Absolute private directory for run records. Use a literal path. Judge does not expand environment variables or `~`. |
@@ -194,16 +242,17 @@ judge evidence verify --run RUN_ID --policy-file ../judge-policies/settings/poli
 judge compare --policy settings --left EARLIER_RUN_ID --right LATER_RUN_ID
 ```
 
-Judge stores a record, policy snapshot, manifest and available normalized images
-under `<evidence.directory>/<policy_version>/<run_id>/`. Verification checks
-the stored digests against the registry. Supplying `--policy-file` also checks
+Judge stores the record, policy snapshot, manifest and accepted files
+under `<evidence.directory>/<policy_version>/<run_id>/`. Normalized images
+use `<id>.png`. Text and JSON use `inputs/<id>.txt` and `inputs/<id>.json`.
+Verification checks the stored digests against the registry. Supplying `--policy-file` also checks
 the original YAML bytes. Even a whitespace change can produce an
 `original_policy` mismatch. Restrict access to both locations. Private evidence
 can include observations withheld from the public result.
 
 Both comparison inputs must be completed evaluations under the active
-assignment and version with passing local checks. A visual failure is eligible.
-The first non-tied criterion in policy order decides the result. Identical images
+assignment and version with passing local checks. A model verdict of `fail` is eligible.
+The first non-tied criterion in policy order decides the result. Identical normalized files
 tie without a model call. A winning revision can still fail its own evaluation.
 
 ## Troubleshooting

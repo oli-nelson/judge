@@ -17,6 +17,11 @@ The five new adapters are experimental. Local tests use simulated responses
 and executable stand-ins. Real authentication, regional availability, model
 access and provider-specific image limits still need live verification.
 
+All six adapters send text and JSON inline as labeled data. Images use
+separate PNG attachments in policy order. Choose a vision model for any
+policy with images. Text-only policies need a model that supports the
+backend's response format and the full prompt size.
+
 ## Change an example
 
 Run the [demo setup](../README.md#try-it) and edit the **generated**
@@ -62,7 +67,7 @@ judge evaluate --policy example --input "candidate=$JUDGE_HOME/match.png"
 ```
 
 Registration checks local configuration, not account access. Treat registration
-as authorization to share all normalized images, criteria and approved skill
+as authorization to share all file contents, criteria and approved skill
 text with that provider. Confidential mode limits feedback to the submitter.
 It does not hide the submitted material from the provider.
 
@@ -120,7 +125,7 @@ The rest of the installed package and its dependencies remain trusted.
   it as `CLAUDE_CODE_OAUTH_TOKEN` through your secret manager. Use a
   [Claude Code version](https://code.claude.com/docs/en/cli-reference) with
   `--restricted`, streaming JSON input/output and `--no-session-persistence`.
-  Judge supplies the images through stdin and disables built-in tools.
+  Judge supplies the prompt and any images through stdin and disables built-in tools.
 - **Gemini CLI** uses `GOOGLE_CLOUD_ACCESS_TOKEN` if set. Otherwise it grants
   read access to a file-backed [Google login](https://geminicli.com/docs/get-started/authentication/)
   at `~/.gemini/oauth_creds.json`. Keychain-only logins require an access token.
@@ -148,7 +153,7 @@ Missing local credentials produce `provider_auth_failed` or, for Codex,
 that exits unsuccessfully produces `backend_failed`. A timeout or invalid
 response yields no verdict. Judge suppresses raw provider error bodies.
 
-**Upgrading from the Codex-only build:** The engine and adapter hashes changed.
+**Upgrading Judge** changes the evaluator fingerprint for existing assignments.
 Review and re-register existing assignments with `--replace` before using
 them with the new binary. Old records remain verifiable. Compare runs only
 within the same active policy version.

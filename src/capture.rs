@@ -32,7 +32,7 @@ pub fn collect(
     if project.canonicalize().map_err(|_| Error::Capture)? != *project {
         return Err(Error::Capture);
     }
-    let output = out.join("output.png");
+    let output = out.join(format!("output.{}", input.checks.extension()));
     let mut access = codex::access_rules();
     for (path, mode) in [(project, "read"), (&policy, "read"), (&out, "write")] {
         access[path.to_str().ok_or(Error::Capture)?] = json!(mode);
