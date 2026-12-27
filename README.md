@@ -15,6 +15,10 @@ evaluate the work against the policy.
 - **Set the standard once.** Register a policy with an approved screenshot,
   a performance budget or other reference files. Every revision gets the
   same criteria, even when a different agent takes over.
+- **Make it harder for an agent to sway the verdict.** Judge starts each
+  review without the agent's chat history. The agent can submit the requested
+  files through `judge evaluate`, but it can't use that command to rewrite
+  the criteria or substitute its own references.
 - **Give the agent a stopping point.** Let it revise its work using feedback
   until it passes. You decide how many attempts it gets.
 - **See what changed.** Compare two revisions against the same policy.
@@ -275,6 +279,10 @@ and [combining a screenshot with a report](doc/POLICIES.md#text-and-json-files).
 Only register trusted policies. The provider receives normalized images,
 full document contents and the rubric, even when feedback is restricted.
 Remove secrets before submitting files. Direct API calls may incur charges.
+
+Judge tells the model to ignore instructions embedded in submitted files,
+but prompt injection through a document or screenshot can still influence
+the verdict.
 
 Judge runs as the invoking OS user. Anyone with access to that account may
 be able to read the policy, evidence or login. Keep the registry and evidence
