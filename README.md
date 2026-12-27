@@ -1,3 +1,5 @@
+![Judge fails a game render where a magenta and black checkerboard replaces the reference bridge’s stone texture.](doc/images/judge-example.png)
+
 # Judge
 
 Judge is a Rust CLI that checks images against a YAML policy. Give an agent a
@@ -9,15 +11,32 @@ or Google Gemini API** directly. The [provider guide](doc/PROVIDERS.md) covers
 credentials, sandbox requirements and example model blocks. The five new
 adapters have been tested with local fixtures only.
 
-For example, a designer can register an approved screenshot and ask an agent to
-submit a new rendering. The agent runs one command without supplying the
-reference image or writing the grading prompt.
+[Policy guide](doc/POLICIES.md) · [Examples](#try-it) · [Agent skills](#install-the-agent-skills) · [Changelog](CHANGELOG.md) · [Releases](doc/RELEASES.md)
+
+## Catch a rendering regression
+
+After a shader change, the bridge in your game still casts a shadow, but its
+stonework has turned into a magenta checkerboard. The [render quality
+policy](examples/render-quality.yaml) should fail that frame for missing
+materials while allowing small changes in water ripples and moving leaves.
+
+Copy the policy to `../render-policy/render-quality.yaml` and save an approved
+frame beside it as `approved.png`. Replace `EVIDENCE_PATH` with a private absolute
+directory outside the project. The template expects opaque 1920×1080 PNGs.
+Register it once from the game project root.
 
 ```sh
-judge evaluate --policy example --input candidate=./screenshot.png
+judge policy register --file ../render-policy/render-quality.yaml --project "$PWD"
 ```
 
-[Policy guide](doc/POLICIES.md) · [Examples](#try-it) · [Agent skills](#install-the-agent-skills) · [Changelog](CHANGELOG.md) · [Releases](doc/RELEASES.md)
+For each new build, capture the same camera angle, time of day and graphics
+preset. The agent submits only the new frame.
+
+```sh
+judge evaluate --policy render-quality --input frame=./captures/bridge.png
+```
+
+Check the JSON `verdict` and look under `criteria` to see which visual checks failed.
 
 ## Install
 

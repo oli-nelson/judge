@@ -1,0 +1,38 @@
+schema_version: 1
+id: render-quality
+inputs:
+  - id: reference
+    source: {type: policy, path: approved.png}
+    checks: {formats: [png], max_bytes: 16777216, width: 1920, height: 1080, alpha: opaque}
+  - id: frame
+    source: {type: direct}
+    checks: {formats: [png], max_bytes: 16777216, width: 1920, height: 1080, alpha: opaque}
+model:
+  backend: codex-cli
+  name: gpt-6.2-sol
+  reasoning: low
+  timeout_seconds: 90
+evidence:
+  directory: EVIDENCE_PATH
+criteria:
+  - id: materials
+    inputs: [reference, frame]
+    requirement: >-
+      The bridge must retain the reference's visible stone texture. Fail if
+      a checkerboard, a flat fallback color or a visibly blurred texture
+      replaces the masonry.
+  - id: geometry
+    inputs: [reference, frame]
+    requirement: >-
+      The arch, parapet and supports must match the reference silhouette.
+      Fail for missing sections, visible seams through the bridge or floating
+      pieces. Ignore minor differences in edge smoothing and leaf positions.
+  - id: lighting
+    inputs: [reference, frame]
+    requirement: >-
+      The sunlit stonework and shadow beneath the arch must remain distinct
+      as in the reference. Fail for missing shadows or exposure changes that
+      obscure detail. Ignore variations in ripples and glints on the river.
+confidential: false
+feedback: observations
+max_runs: 20
