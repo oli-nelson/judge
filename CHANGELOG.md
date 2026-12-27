@@ -5,6 +5,8 @@ moves them into a dated section and starts a fresh section for the next release.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-27
+
 - Evaluate and compare UTF-8 text, JSON and images in the same policy.
   Add a profiler report walkthrough and update both bundled skills.
   Re-register trusted policies with `--replace` after upgrading.
